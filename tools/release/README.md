@@ -6,6 +6,7 @@ Se compila, se firma y se publica **desde el PC de JoseGR**: la clave que firma 
 
 ## Una sola vez
 
+0. En el PC hacen falta [Node.js](https://nodejs.org) (LTS), [Rust](https://rustup.rs) con las Build Tools de Visual Studio (C++) y git. Las dependencias de la app (`npm ci`) las instalan los propios scripts la primera vez.
 1. Crea en GitHub el repositorio **público y vacío** `Astra-Zip-Updates`.
 2. Ejecuta `tools\release\new-update-key.cmd`. Hace dos cosas:
    - crea `%USERPROFILE%\.tauri\astra-zip-updater.key`, con una contraseña que te pide dos veces;

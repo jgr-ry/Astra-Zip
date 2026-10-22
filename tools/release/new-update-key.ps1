@@ -21,8 +21,14 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 if (Test-Path $key) {
   Write-Host "Ya existe $key : no se sobrescribe (una clave nueva dejaría sin actualizaciones a quien ya tenga Astra Zip)." -ForegroundColor Yellow
 } else {
+  if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw "Falta Node.js: instálalo desde https://nodejs.org (versión LTS) y vuelve a ejecutar esto." }
+  if (-not (Test-Path (Join-Path $root 'node_modules\.bin\tauri.cmd'))) {
+    Write-Host "Instalando las dependencias de la app (solo la primera vez, un minuto)..."
+    npm ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw "npm ci falló" }
+  }
   Write-Host "Creando la clave (te pedirá una contraseña; apúntala en un lugar seguro)..."
-  npx tauri signer generate -w $key
+  & (Join-Path $root 'node_modules\.bin\tauri.cmd') signer generate -w $key
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$key.pub")) { throw "tauri signer generate falló" }
 }
 

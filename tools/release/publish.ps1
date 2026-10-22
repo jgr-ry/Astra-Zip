@@ -51,6 +51,13 @@ if ($conf.plugins.updater.pubkey -ne $updater.pubkey) { Fail "La clave pública 
 $key = Join-Path (Join-Path $env:USERPROFILE '.tauri') 'astra-zip-updater.key'
 if (-not (Test-Path $key)) { Fail "No está la clave privada: $key" }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "Falta git." }
+if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Fail "Falta Node.js: instálalo desde https://nodejs.org (versión LTS)." }
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Fail "Falta Rust: instálalo desde https://rustup.rs (y las Build Tools de Visual Studio con C++)." }
+if (-not (Test-Path (Join-Path $root 'node_modules\.bin\tauri.cmd'))) {
+  Say "Instalando las dependencias de la app (solo la primera vez)..."
+  Native { npm ci --no-audit --no-fund }
+  if ($LASTEXITCODE -ne 0) { Fail "npm ci falló: mira .astrazip-dev\publish.log." }
+}
 $id = 'v' + ($version -replace '[^0-9A-Za-z]', '_')
 $langs = 'es','en','ca','fr','de','it','pt'
 $news = @{}
