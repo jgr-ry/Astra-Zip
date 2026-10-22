@@ -19,6 +19,8 @@ on these open-source libraries, each under its own licence:
 | [rayon](https://crates.io/crates/rayon) | Parallelism | MIT/Apache-2.0 |
 | RustCrypto ([aes](https://crates.io/crates/aes), [ctr](https://crates.io/crates/ctr), [hmac](https://crates.io/crates/hmac), [sha1](https://crates.io/crates/sha1), [sha2](https://crates.io/crates/sha2), [pbkdf2](https://crates.io/crates/pbkdf2)) | AES-256 encryption | MIT/Apache-2.0 |
 | [blake3](https://crates.io/crates/blake3), [crc32fast](https://crates.io/crates/crc32fast) | Checksums | CC0/Apache-2.0 · MIT/Apache-2.0 |
+| [windows](https://crates.io/crates/windows) | The Explorer menu extension (COM) | MIT/Apache-2.0 |
+| [png](https://crates.io/crates/png) | Menu icons, at build time | MIT/Apache-2.0 |
 | [Tauri](https://tauri.app) | Desktop shell | MIT/Apache-2.0 |
 | [Svelte](https://svelte.dev) | UI | MIT |
 | [Inter](https://rsms.me/inter/) | Typeface | OFL-1.1 |

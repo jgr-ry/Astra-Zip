@@ -25,7 +25,7 @@ class SettingsStore {
   sys = $state<SystemInfo>({
     os: 'windows',
     threads: 8,
-    version: '0.1.0',
+    version: '0.2.0',
     mica: false,
     home: null,
     desktop: null,

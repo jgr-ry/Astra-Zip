@@ -21,7 +21,7 @@ import type {
   ScanReport,
 } from './types';
 import * as D from './mockdata';
-import { LANGUAGE_NAMES, UPDATE_NOTICE, WHATS_NEW_010 } from './mockupdates';
+import { LANGUAGE_NAMES, UPDATE_NOTICE, WHATS_NEW_020 } from './mockupdates';
 import { hostBasename, hostDirname, hostJoin, normalizePath, stripArchiveExt } from '../util/tree';
 import { FORMAT_EXT, isIncompressible } from '../util/filetypes';
 
@@ -273,7 +273,7 @@ export function createMockBackend(): Backend {
     setTimeout(() => {
       const lang = settings.language === 'system' ? 'es' : settings.language;
       const n = UPDATE_NOTICE[lang] ?? UPDATE_NOTICE.es;
-      emit('app://update-available', { version: '0.2.0', notes: null, title: n.title, text: n.text.replace('{version}', '0.2.0') });
+      emit('app://update-available', { version: '0.3.0', notes: null, title: n.title, text: n.text.replace('{version}', '0.2.0') });
     }, 700);
   }
 
@@ -653,7 +653,7 @@ export function createMockBackend(): Backend {
       return {
         os: 'windows',
         threads: 12,
-        version: '0.1.0',
+        version: '0.2.0',
         mica: true,
         home: D.HOME,
         desktop: D.DESKTOP,
@@ -679,7 +679,7 @@ export function createMockBackend(): Backend {
     },
     async updateInfo() {
       return {
-        current: '0.1.0',
+        current: '0.2.0',
         configured: updateMode !== 'notconfigured',
         host: 'raw.githubusercontent.com',
         supported: updateMode !== 'unsupported',
@@ -692,7 +692,7 @@ export function createMockBackend(): Backend {
       if (updateMode === 'error') throw 'network';
       if (updateMode === 'uptodate') return null;
       return {
-        version: '0.2.0',
+        version: '0.3.0',
         date: '2026-10-29',
         notes:
           '- Vista previa de PDF y vídeos en Vista rápida\n- Extracción de RAR hasta un 30 % más rápida\n- Nuevo idioma: euskera\n- Corrige el orden de los nombres con números',
@@ -718,7 +718,7 @@ export function createMockBackend(): Backend {
     async whatsNew() {
       if (whatsNewShown) return null;
       const lang = settings.language === 'system' ? (await this.languages()).system : settings.language;
-      return { version: '0.1.0', items: WHATS_NEW_010[lang] ?? WHATS_NEW_010.en };
+      return { version: '0.2.0', items: WHATS_NEW_020[lang] ?? WHATS_NEW_020.en };
     },
     async whatsNewSeen() {
       whatsNewShown = true;

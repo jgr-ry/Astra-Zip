@@ -10,7 +10,9 @@ type ErrorKind =
   | "io" | "passwordRequired" | "wrongPassword" | "corrupt" | "unsupported"
   | "notAnArchive" | "cancelled" | "unsafePath" | "other";
 
-type Format = "zip" | "sevenZ" | "rar" | "tar" | "tarGz" | "tarXz" | "tarBz2" | "tarZst" | "gz" | "xz" | "bz2" | "zst";
+type Format = "zip" | "sevenZ" | "rar" | "tar" | "tarGz" | "tarXz" | "tarBz2" | "tarZst" | "gz" | "xz" | "bz2" | "zst"
+  // read-only, as in WinRAR:
+  | "iso" | "cab" | "arj" | "lzh" | "z" | "lz" | "tarZ" | "tarLz" | "uue";
 type Level = "store" | "fastest" | "fast" | "normal" | "maximum" | "ultra";
 type ZipMethod = "store" | "deflate" | "zstd";
 type Overwrite = "ask" | "replace" | "skip" | "rename" | "newer";
@@ -102,7 +104,7 @@ interface Settings {
 }
 
 interface StartupRequest {
-  action: "none" | "open" | "extractHere" | "extractSmart" | "extractTo" | "compress" | "compressTo";
+  action: "none" | "open" | "extractHere" | "extractSmart" | "extractFolder" | "extractTo" | "compress" | "compressTo";
   paths: string[];
   standalone: boolean; // launched just for this job from Explorer: the window may close itself when done
 }
@@ -117,7 +119,8 @@ interface StartupRequest {
 | `setPassword` | `{ id, password }` | `OpenedArchive` (refreshed) |
 | `reloadArchive` | `{ id }` | `OpenedArchive` |
 | `extract` | `{ id, options: ExtractOptions, deleteAfter?: boolean }` | `jobId: number` (deleteAfter: remove the archive and its volumes after a clean, complete extraction of everything; the archive is then closed) |
-| `extractFiles` | `{ paths: string[], dest: string \| null, smart: boolean }` | `jobId` — batch: each archive into its own folder (smart) or all into `dest`; result `BatchItem[]` |
+| `extractFiles` | `{ paths: string[], dest: string \| null, smart: boolean, folder?: boolean }` | `jobId` — batch: each archive into its own folder (smart, or always with `folder`, as WinRAR's "Extract to \"name\\\"") or all into `dest`; result `BatchItem[]` |
+| `folderDestination` | `{ path }` | `string` — the folder named after the archive, next to it |
 | `scanArchive` | `{ id }` | `jobId` — extracts to temp and scans with Microsoft Defender; result `ScanReport` |
 | `findInArchives` | `{ root, pattern, recursive }` | `jobId` — search names inside every archive under a folder; result `FindReport` |
 | `extractToTemp` | `{ id, paths: string[] }` | `string[]` — temp copies of entries, for drag-out (`startDrag` from `@crabnebula/tauri-plugin-drag`) or opening a nested archive with `openArchive` |
@@ -146,8 +149,9 @@ interface StartupRequest {
 | `clearRecent` | — | — |
 | `revealPath` | `{ path }` | — (shows it in Explorer/Finder) |
 | `openPath` | `{ path }` | — |
-| `shellIntegration` | — | `{ supported, contextMenu, associations: Format[] }` |
+| `shellIntegration` | — | `{ supported, contextMenu, associations: Format[], defaults: Format[] }` — `defaults`: what Windows really opens with Astra Zip |
 | `setShellIntegration` | `{ contextMenu, associations }` | same |
+| `makeDefaultApp` | — | `{ status, openedSettings }` — registers every archive format (not ISO); opens Windows' Settings when it must be confirmed there |
 | `systemInfo` | — | `{ os: "windows"|"macos"|"linux", threads, version, mica: boolean, home, desktop, downloads, documents }` (folders are absolute paths or null) |
 | `pathInfo` | `{ paths }` | `{ path, name, isDir, size, isArchive }[]` |
 

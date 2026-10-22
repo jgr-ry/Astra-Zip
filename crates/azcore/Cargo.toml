@@ -1,6 +1,6 @@
 [package]
 name = "azcore"
-description = "Astra Zip archive engine: read, write, test, repair and convert archives"
+description = "Astra Zip archive engine: read, write, test, repair and convert archives (ZIP, 7Z, RAR, TAR, ISO/UDF, CAB, ARJ, LZH, Z, LZ, UUE…)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

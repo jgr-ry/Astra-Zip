@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} està a punt per instal·lar."
   },
   "whatsNew": {
+    "v0_2_0": [
+      "Obre tot el que obre WinRAR: ISO (també les de Windows), CAB, ARJ, LZH, Z, LZ, UUE, ZIPX i RAR autoextraïbles.",
+      "Menú de l'Explorador com el de WinRAR, amb icones i els noms reals: «Extreure a \"Fotos\\\"», «Afegir a \"Fotos.zip\"».",
+      "Botó «Fer-la predeterminada» a Configuració › Integració amb Windows.",
+      "Selecciona fitxers arrossegant un requadre, a la llista i a les icones."
+    ],
     "v0_1_0": [
       "Primera versió d'Astra Zip: obre ZIP, 7Z, RAR, TAR i més, i crea ZIP, 7Z, TAR i autoextraïbles fent servir tots els nuclis.",
       "Edita, prova, repara, converteix i cerca dins dels teus arxius.",

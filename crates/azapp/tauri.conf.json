@@ -40,8 +40,8 @@
     "category": "Utility",
     "publisher": "JoseGR",
     "copyright": "© 2026 JoseGR. Todos los derechos reservados.",
-    "shortDescription": "Comprime y extrae ZIP, 7Z, RAR, TAR y más, muy rápido.",
-    "longDescription": "Astra Zip abre ZIP, 7Z, RAR, TAR, GZ, XZ, BZ2 y ZST, crea ZIP, 7Z y TAR con todos los núcleos del procesador, cifra con AES-256, repara ZIP dañados y convierte entre formatos.",
+    "shortDescription": "Comprime y extrae ZIP, RAR, 7Z, ISO, CAB, TAR y más, muy rápido.",
+    "longDescription": "Astra Zip abre todo lo que abre WinRAR (ZIP, RAR, 7Z, ISO, CAB, ARJ, LZH, TAR, GZ, XZ, BZ2, Z, UUE…) y además ZST y LZ, crea ZIP, 7Z y TAR con todos los núcleos del procesador, cifra con AES-256, repara ZIP dañados, convierte entre formatos y se integra en el menú del Explorador.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
