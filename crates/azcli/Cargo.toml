@@ -13,6 +13,6 @@ name = "az"
 path = "src/main.rs"
 
 [dependencies]
-azcore.workspace = true
+azcore = { workspace = true, features = ["rar"] }
 clap = { version = "4", features = ["derive"] }
 serde_json.workspace = true

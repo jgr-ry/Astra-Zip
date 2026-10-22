@@ -323,3 +323,74 @@ pub fn benchmark(progress: &Progress) -> Result<BenchResult> {
     }
     Ok(BenchResult { threads, rows })
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundEntry {
+    pub archive: String,
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindReport {
+    pub found: Vec<FoundEntry>,
+    pub archives_searched: u64,
+    /// Archives that could not be listed (password-protected names, damage).
+    pub skipped: Vec<String>,
+}
+
+/// Searches the names inside every archive under `root` (WinRAR's "Find
+/// files"): `pattern` is a glob ("*.pdf", "factura*") or plain text to contain.
+pub fn find_in_archives(root: &Path, pattern: &str, recursive: bool, progress: &Progress) -> Result<FindReport> {
+    let pat = pattern.trim();
+    let glob = if pat.contains(['*', '?', '[']) {
+        Some(globset::GlobBuilder::new(pat).case_insensitive(true).literal_separator(false).build().map_err(|e| Error::Other(e.to_string()))?.compile_matcher())
+    } else {
+        None
+    };
+    let needle = pat.to_lowercase();
+    let mut report = FindReport::default();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        progress.check()?;
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                if recursive {
+                    stack.push(p);
+                }
+                continue;
+            }
+            let fname = e.file_name().to_string_lossy().into_owned();
+            // Later pieces of a split set are searched through their first piece.
+            let later_piece = fname.rsplit_once('.').is_some_and(|(_, x)| x.len() == 3 && x.bytes().all(|b| b.is_ascii_digit()) && x != "001");
+            if !ft.is_file() || later_piece || crate::format::Format::from_name(&fname).is_none() && crate::format::detect(&p).is_err() {
+                continue;
+            }
+            progress.set_current(&p.to_string_lossy());
+            match Archive::open(&p, None) {
+                Ok(a) => {
+                    report.archives_searched += 1;
+                    for en in a.entries().iter().filter(|e| !e.is_dir) {
+                        let name = en.name();
+                        let hit = match &glob {
+                            Some(g) => g.is_match(name) || g.is_match(&en.path),
+                            None => en.path.to_lowercase().contains(&needle),
+                        };
+                        if hit {
+                            report.found.push(FoundEntry { archive: p.to_string_lossy().into_owned(), path: en.path.clone(), size: en.size, modified: en.modified });
+                        }
+                    }
+                }
+                Err(_) => report.skipped.push(p.to_string_lossy().into_owned()),
+            }
+            progress.file_done();
+        }
+    }
+    Ok(report)
+}

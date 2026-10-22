@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/azcore", "crates/azcli", "crates/azapp"]
-default-members = ["crates/azcore", "crates/azcli"]
+members = ["crates/azcore", "crates/azcli", "crates/azapp", "crates/azsfx"]
+default-members = ["crates/azcore", "crates/azcli", "crates/azsfx"]
 resolver = "2"
 
 [workspace.package]
@@ -12,7 +12,7 @@ license = "LicenseRef-AstraZip"
 publish = false
 
 [workspace.dependencies]
-azcore = { path = "crates/azcore" }
+azcore = { path = "crates/azcore", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -30,3 +30,7 @@ opt-level = 3
 
 [profile.test]
 opt-level = 1
+
+# The self-extractor travels inside every .exe it makes: keep it small.
+[profile.release.package.azsfx]
+opt-level = "s"

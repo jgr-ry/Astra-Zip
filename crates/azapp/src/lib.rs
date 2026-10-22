@@ -1,6 +1,7 @@
 //! Astra Zip's desktop shell: Tauri commands over the `azcore` engine.
 //! The full contract with the UI is in docs/API.md.
 
+mod extras;
 mod jobs;
 mod preview;
 mod settings;
@@ -82,7 +83,14 @@ fn open_with_password(path: &Path, password: Option<&str>) -> CmdResult<Archive>
 #[tauri::command(rename_all = "camelCase")]
 async fn open_archive(state: State<'_, AppState>, path: String, password: Option<String>) -> CmdResult<OpenedArchive> {
     let p = PathBuf::from(&path);
-    let a = open_with_password(&p, password.as_deref())?;
+    let (a, password) = match open_with_password(&p, password.as_deref()) {
+        // Hidden names: try the saved passwords before asking.
+        Err(Error::PasswordRequired) if password.is_none() => {
+            let found = extras::saved_passwords().into_iter().find_map(|pw| open_with_password(&p, Some(&pw)).ok().map(|a| (a, Some(pw))));
+            found.ok_or(Error::PasswordRequired)?
+        }
+        other => (other?, password),
+    };
     let id = state.next_archive.fetch_add(1, Ordering::Relaxed) + 1;
     let out = describe(id, &a);
     settings::push_recent(&path, out.info.archive_size, out.info.format);
@@ -118,7 +126,7 @@ async fn reload_archive(state: State<'_, AppState>, id: u32) -> CmdResult<Opened
 }
 
 #[tauri::command(rename_all = "camelCase")]
-fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: ExtractOptions) -> CmdResult<u32> {
+fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: ExtractOptions, delete_after: Option<bool>) -> CmdResult<u32> {
     let o = get(&state, id)?;
     let threads = state.settings.lock().threads;
     Ok(jobs::spawn(&app, &state.jobs, move |ctx| {
@@ -129,8 +137,92 @@ fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: Extract
             options.threads = threads;
         }
         let ask = |c: &azcore::read::Conflict| ctx.ask(c);
-        a.extract(&options, Some(&ask), &ctx.progress)
+        let report = a.extract(&options, Some(&ask), &ctx.progress)?;
+        // "Delete the archive after extracting": only after a clean, complete run.
+        if delete_after.unwrap_or(false) && report.warnings.is_empty() && report.skipped == 0 && options.selection.is_empty() {
+            g.archive = None;
+            extras::delete_archive(&g.path).map_err(|e| Error::at(&g.path, e))?;
+        }
+        Ok(report)
     }))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn extract_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, dest: Option<String>, smart: bool) -> u32 {
+    jobs::spawn(&app, &state.jobs, move |ctx| extras::extract_many(&paths, dest.as_deref().map(Path::new), smart, &ctx.progress))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn scan_archive(app: AppHandle, state: State<'_, AppState>, id: u32) -> CmdResult<u32> {
+    let o = get(&state, id)?;
+    Ok(jobs::spawn(&app, &state.jobs, move |ctx| {
+        let mut g = o.lock();
+        let a = g.archive.as_mut().ok_or(Error::Other("busy".into()))?;
+        extras::scan(a, &ctx.progress)
+    }))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn find_in_archives(app: AppHandle, state: State<'_, AppState>, root: String, pattern: String, recursive: bool) -> u32 {
+    jobs::spawn(&app, &state.jobs, move |ctx| azcore::find_in_archives(Path::new(&root), &pattern, recursive, &ctx.progress))
+}
+
+/// Extracts entries to a private temp folder: for dragging them out to the
+/// Explorer, or for opening an archive that sits inside this one.
+#[tauri::command(rename_all = "camelCase")]
+async fn extract_to_temp(state: State<'_, AppState>, id: u32, paths: Vec<String>) -> CmdResult<Vec<String>> {
+    let o = get(&state, id)?;
+    let mut g = o.lock();
+    let a = g.archive.as_mut().ok_or(Error::Other("busy".into()))?;
+    Ok(extras::extract_to_temp(a, &paths, "out")?.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+async fn write_text_file(path: String, contents: String) -> CmdResult<()> {
+    std::fs::write(&path, contents).map_err(|e| Error::at(&path, e))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedPasswords {
+    supported: bool,
+    passwords: Vec<String>,
+}
+
+#[tauri::command(rename_all = "camelCase")]
+async fn saved_passwords() -> SavedPasswords {
+    SavedPasswords { supported: extras::PASSWORDS_SUPPORTED, passwords: extras::saved_passwords() }
+}
+
+#[tauri::command(rename_all = "camelCase")]
+async fn set_saved_passwords(passwords: Vec<String>) -> Result<SavedPasswords, String> {
+    let mut list: Vec<String> = Vec::new();
+    for p in passwords.into_iter().filter(|p| !p.is_empty()) {
+        if !list.contains(&p) {
+            list.push(p);
+        }
+    }
+    extras::store_passwords(&list)?;
+    Ok(SavedPasswords { supported: extras::PASSWORDS_SUPPORTED, passwords: list })
+}
+
+/// Tries every saved password on an open archive; the archive keeps the one
+/// that works. Returns the refreshed archive, or null when none fits.
+#[tauri::command(rename_all = "camelCase")]
+async fn try_saved_passwords(state: State<'_, AppState>, id: u32) -> CmdResult<Option<OpenedArchive>> {
+    let o = get(&state, id)?;
+    let mut g = o.lock();
+    let saved = extras::saved_passwords();
+    let a = g.archive.as_mut().ok_or(Error::Other("busy".into()))?;
+    for pw in saved {
+        if extras::password_works(a, &pw) {
+            let out = describe(id, a);
+            g.password = Some(pw);
+            return Ok(Some(out));
+        }
+    }
+    let _ = a.set_password(None);
+    Ok(None)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -154,10 +246,15 @@ fn test_archive(app: AppHandle, state: State<'_, AppState>, id: u32) -> CmdResul
 #[tauri::command(rename_all = "camelCase")]
 fn create_archive(app: AppHandle, state: State<'_, AppState>, options: CreateOptions) -> CmdResult<u32> {
     let threads = state.settings.lock().threads;
+    // The self-extractor ships as a resource next to the app.
+    let stub = app.path().resource_dir().ok().map(|d| d.join("azsfx.exe")).filter(|p| p.exists());
     Ok(jobs::spawn(&app, &state.jobs, move |ctx| {
         let mut options = options;
         if options.threads == 0 {
             options.threads = threads;
+        }
+        if options.sfx && options.sfx_stub.is_none() {
+            options.sfx_stub = stub.clone();
         }
         azcore::create(&options, &ctx.progress)
     }))
@@ -443,6 +540,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(on_second_instance))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_drag::init())
         .manage(AppState {
             archives: Mutex::new(HashMap::new()),
             next_archive: AtomicU32::new(0),
@@ -517,6 +615,14 @@ pub fn run() {
             set_shell_integration,
             system_info,
             path_info,
+            extract_files,
+            scan_archive,
+            find_in_archives,
+            extract_to_temp,
+            write_text_file,
+            saved_passwords,
+            set_saved_passwords,
+            try_saved_passwords,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Astra Zip");

@@ -61,6 +61,8 @@ interface CreateOptions {
   threads: number; volumeSize: number | null; comment: string;
   exclude: string[]; smartStore: boolean; deleteSources: boolean;
   rootFolder: string | null; overwrite: boolean;
+  sfx: boolean;            // self-extracting .exe (ZIP only, no password, no volumes); output gets .exe
+  sfxStub: string | null;  // leave null: the app supplies its bundled extractor
 }
 
 type EditOp =
@@ -110,11 +112,19 @@ interface StartupRequest {
 
 | Command | Args | Returns |
 |---|---|---|
-| `openArchive` | `{ path, password? }` | `OpenedArchive` |
+| `openArchive` | `{ path, password? }` | `OpenedArchive` (archives with hidden names are first tried with the saved passwords) |
 | `closeArchive` | `{ id }` | — |
 | `setPassword` | `{ id, password }` | `OpenedArchive` (refreshed) |
 | `reloadArchive` | `{ id }` | `OpenedArchive` |
-| `extract` | `{ id, options: ExtractOptions }` | `jobId: number` |
+| `extract` | `{ id, options: ExtractOptions, deleteAfter?: boolean }` | `jobId: number` (deleteAfter: remove the archive and its volumes after a clean, complete extraction of everything; the archive is then closed) |
+| `extractFiles` | `{ paths: string[], dest: string \| null, smart: boolean }` | `jobId` — batch: each archive into its own folder (smart) or all into `dest`; result `BatchItem[]` |
+| `scanArchive` | `{ id }` | `jobId` — extracts to temp and scans with Microsoft Defender; result `ScanReport` |
+| `findInArchives` | `{ root, pattern, recursive }` | `jobId` — search names inside every archive under a folder; result `FindReport` |
+| `extractToTemp` | `{ id, paths: string[] }` | `string[]` — temp copies of entries, for drag-out (`startDrag` from `@crabnebula/tauri-plugin-drag`) or opening a nested archive with `openArchive` |
+| `writeTextFile` | `{ path, contents }` | — (save a listing report) |
+| `savedPasswords` | — | `{ supported: boolean, passwords: string[] }` (Windows Credential Manager) |
+| `setSavedPasswords` | `{ passwords: string[] }` | same |
+| `trySavedPasswords` | `{ id }` | `OpenedArchive \| null` — tries every saved password; call it before showing the password dialog |
 | `smartDestination` | `{ id, parent }` | `string` |
 | `testArchive` | `{ id }` | `jobId` |
 | `createArchive` | `{ options: CreateOptions }` | `jobId` |
@@ -142,6 +152,9 @@ interface StartupRequest {
 | `pathInfo` | `{ paths }` | `{ path, name, isDir, size, isArchive }[]` |
 
 ```ts
+interface BatchItem { archive: string; dest: string | null; files: number; error: AzError | null }
+interface ScanReport { available: boolean; clean: boolean; threats: string[]; files: number }
+interface FindReport { found: { archive: string; path: string; size: number; modified: number | null }[]; archivesSearched: number; skipped: string[] }
 interface HashResult { path: string; size: number; crc32: string; sha256: string; blake3: string; error: string | null }
 interface BenchResult { threads: number; rows: { codec: string; level: string; compressMBs: number; decompressMBs: number; ratio: number }[] }
 ```

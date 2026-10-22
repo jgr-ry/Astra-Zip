@@ -29,9 +29,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy -p azcore -p az --all-targets -- -D warnings
+        run: cargo clippy -p azcore -p az -p azsfx --all-targets -- -D warnings
       - name: Tests
-        run: cargo test -p azcore -p az --release
+        run: cargo test -p azcore -p az -p azsfx --release
 
   # The whole app on Windows: engine tests there too, the UI checks, and the installer.
   windows:
@@ -57,7 +57,8 @@ jobs:
       - name: Lint the app
         run: |
           npm run build
-          cargo clippy -p azapp -- -D warnings
+          cargo build --release -p azsfx
+          cargo clippy -p azapp -p azsfx -- -D warnings
       - name: Build the installer
         run: npx tauri build --bundles nsis
       - uses: actions/upload-artifact@v4
@@ -66,6 +67,7 @@ jobs:
           path: |
             target/release/bundle/nsis/*.exe
             target/release/astra-zip.exe
+            target/release/azsfx.exe
           retention-days: 14
       - name: CLI
         run: cargo build --release -p az

@@ -29,5 +29,5 @@ pub mod edit;
 pub mod tools;
 
 pub use edit::{edit, EditOp, EditOptions};
-pub use tools::{benchmark, convert, hash_files, BenchResult, HashResult};
+pub use tools::{benchmark, convert, find_in_archives, hash_files, BenchResult, FindReport, HashResult};
 pub use zipw::repair::{repair_zip, RepairReport};

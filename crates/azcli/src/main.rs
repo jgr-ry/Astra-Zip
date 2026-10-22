@@ -128,6 +128,9 @@ enum Cmd {
         recompress_media: bool,
         #[arg(long)]
         comment: Option<String>,
+        /// Make a self-extracting .exe (ZIP; needs azsfx.exe next to az.exe)
+        #[arg(long)]
+        sfx: bool,
         /// Overwrite the archive if it exists
         #[arg(short = 'y', long)]
         yes: bool,
@@ -294,7 +297,7 @@ fn run(cli: Cli) -> Result<(), Error> {
     azcore::util::init();
     let json = cli.json;
     match cli.cmd {
-        Cmd::A { archive, files, format, level, zstd, password, encrypt_names, no_solid, volume, exclude, recompress_media, comment, yes } => {
+        Cmd::A { archive, files, format, level, zstd, password, encrypt_names, no_solid, volume, exclude, recompress_media, comment, sfx, yes } => {
             let format = format.map(Format::from).or_else(|| Format::from_name(&archive.to_string_lossy())).unwrap_or(Format::Zip);
             let opts = CreateOptions {
                 output: archive,
@@ -311,6 +314,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 exclude,
                 smart_store: !recompress_media,
                 overwrite: yes,
+                sfx,
                 ..Default::default()
             };
             let r = with_progress(json, |p| azcore::create(&opts, p))?;

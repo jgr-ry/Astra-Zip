@@ -167,7 +167,8 @@ fn tool(name: &str) -> bool {
     Command::new("sh").arg("-c").arg(format!("command -v {name}")).output().is_ok_and(|o| o.status.success())
 }
 
-/// Our ZIPs and TARs must open in other tools too.
+/// Our ZIPs and TARs must open in other tools too (Unix tools; CI runs it on Linux).
+#[cfg(unix)]
 #[test]
 fn other_tools_read_our_archives() {
     let tmp = tempfile::tempdir().unwrap();
@@ -365,6 +366,7 @@ fn repair_recovers_a_cut_zip() {
     assert!(rep.recovered >= 5);
 }
 
+#[cfg(unix)]
 #[test]
 fn streamed_zip_from_other_tools_is_repaired() {
     // Info-ZIP's "zip -fd" writes data descriptors when reading from stdin.
@@ -679,4 +681,41 @@ fn fake_end_record_in_comment_is_ignored_by_edits() {
     let names: Vec<String> = entries.iter().map(|e| e.name_lossy().trim_end_matches('/').to_string()).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     assert!(names.contains(&"uno.txt") && names.contains(&"dos.txt") && names.contains(&"nueva"), "{names:?}");
+}
+
+#[test]
+fn self_extracting_exe_is_a_valid_zip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = fixture_tree(tmp.path());
+    let stub = tmp.path().join("azsfx.exe");
+    fs::write(&stub, b"MZ fake extractor program".repeat(1000)).unwrap();
+    let out = tmp.path().join("Proyecto.zip");
+    let r =
+        create(&CreateOptions { output: out, format: Format::Zip, sources: vec![src.clone()], sfx: true, sfx_stub: Some(stub.clone()), ..Default::default() }, &Progress::new())
+            .unwrap();
+    assert_eq!(r.output.extension().unwrap(), "exe");
+    let bytes = fs::read(&r.output).unwrap();
+    assert!(bytes.starts_with(&fs::read(&stub).unwrap()));
+    let mut a = Archive::open(&r.output, None).unwrap();
+    assert_eq!(a.format(), Format::Zip);
+    let dest = tmp.path().join("x");
+    a.extract(&ExtractOptions { dest: dest.clone(), ..Default::default() }, None, &Progress::new()).unwrap();
+    assert_eq!(snapshot(&src), snapshot(&dest.join("Proyecto")));
+    if tool("unzip") {
+        assert!(Command::new("unzip").args(["-tq"]).arg(&r.output).status().unwrap().success());
+    }
+    // a password can't be asked by the extractor
+    let pw = create(
+        &CreateOptions {
+            output: tmp.path().join("p.zip"),
+            format: Format::Zip,
+            sources: vec![src],
+            sfx: true,
+            sfx_stub: Some(stub),
+            password: Some("x".into()),
+            ..Default::default()
+        },
+        &Progress::new(),
+    );
+    assert!(pw.is_err());
 }

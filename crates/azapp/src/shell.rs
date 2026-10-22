@@ -30,6 +30,16 @@ pub fn extensions(f: Format) -> &'static [&'static str] {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+/// Split pieces get our icon and "Open with" whenever any format is associated.
+pub fn extra_extensions(any_association: bool) -> &'static [&'static str] {
+    if any_association {
+        &["001"]
+    } else {
+        &[]
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const REGISTERABLE: [Format; 8] = [Format::Zip, Format::SevenZ, Format::Rar, Format::Tar, Format::Gz, Format::Xz, Format::Bz2, Format::Zst];
 
 #[cfg(not(windows))]
@@ -61,6 +71,24 @@ mod win {
 
     fn exe() -> PathBuf {
         std::env::current_exe().unwrap_or_else(|_| PathBuf::from("astra-zip.exe"))
+    }
+
+    /// The document icon for an extension, installed next to the app
+    /// (`fileicons\zip.ico`…); the app icon if it isn't there.
+    fn icon_for(ext: &str) -> String {
+        let name = match ext {
+            "tgz" => "gz",
+            "txz" => "xz",
+            "tbz2" => "bz2",
+            "tzst" => "zst",
+            e => e,
+        };
+        let exe = exe();
+        let icon = exe.parent().map(|d| d.join("fileicons").join(format!("{name}.ico")));
+        match icon {
+            Some(p) if p.exists() => format!("\"{}\"", p.display()),
+            _ => format!("\"{}\",0", exe.display()),
+        }
     }
 
     fn classes() -> std::io::Result<RegKey> {
@@ -139,41 +167,57 @@ mod win {
             }
         }
 
-        // "Open with" + icons
+        // "Open with", icons and the default program
+        let any = !associations.is_empty();
         for f in REGISTERABLE {
             for ext in extensions(f) {
-                let progid = format!("AstraZip.{ext}");
-                if associations.contains(&f) {
-                    let (p, _) = c.create_subkey(&progid).map_err(|e| e.to_string())?;
-                    p.set_value("", &format!("Archivo {}", ext.to_uppercase())).map_err(|e| e.to_string())?;
-                    let (icon, _) = p.create_subkey("DefaultIcon").map_err(|e| e.to_string())?;
-                    icon.set_value("", &format!("\"{exe_s}\",0")).map_err(|e| e.to_string())?;
-                    let (cmd, _) = p.create_subkey(r"shell\open\command").map_err(|e| e.to_string())?;
-                    cmd.set_value("", &format!("\"{exe_s}\" \"%1\"")).map_err(|e| e.to_string())?;
-                    let (owp, _) = c.create_subkey(format!(r".{ext}\OpenWithProgids")).map_err(|e| e.to_string())?;
-                    owp.set_value(&progid, &"").map_err(|e| e.to_string())?;
-                    // Become the default only where nothing else claimed the extension.
-                    let (e, _) = c.create_subkey(format!(".{ext}")).map_err(|e| e.to_string())?;
-                    let current: String = e.get_value("").unwrap_or_default();
-                    if current.is_empty() {
-                        e.set_value("", &progid).map_err(|e| e.to_string())?;
-                    }
-                } else {
-                    let _ = c.delete_subkey_all(&progid);
-                    if let Ok(owp) = c.open_subkey_with_flags(format!(r".{ext}\OpenWithProgids"), KEY_ALL_ACCESS) {
-                        let _ = owp.delete_value(&progid);
-                    }
-                    if let Ok(e) = c.open_subkey_with_flags(format!(".{ext}"), KEY_ALL_ACCESS) {
-                        let current: String = e.get_value("").unwrap_or_default();
-                        if current == progid {
-                            let _ = e.delete_value("");
-                        }
-                    }
-                }
+                associate(&c, ext, associations.contains(&f), &exe_s).map_err(|e| e.to_string())?;
             }
+        }
+        for ext in extra_extensions(true) {
+            associate(&c, ext, any, &exe_s).map_err(|e| e.to_string())?;
         }
         notify();
         Ok(status())
+    }
+
+    /// Registers (or removes) our ProgID for one extension. When turned on,
+    /// Astra Zip becomes the program that opens it, like WinRAR does when you
+    /// tick a format; the previous owner is remembered and given back when
+    /// it is turned off. (A choice the user made in Windows' own "Open with
+    /// → Always" still wins, as Windows intends.)
+    fn associate(c: &RegKey, ext: &str, on: bool, exe_s: &str) -> std::io::Result<()> {
+        let progid = format!("AstraZip.{ext}");
+        if on {
+            let (p, _) = c.create_subkey(&progid)?;
+            p.set_value("", &format!("Archivo {}", ext.to_uppercase()))?;
+            let (icon, _) = p.create_subkey("DefaultIcon")?;
+            icon.set_value("", &icon_for(ext))?;
+            let (cmd, _) = p.create_subkey(r"shell\open\command")?;
+            cmd.set_value("", &format!("\"{exe_s}\" \"%1\""))?;
+            let (owp, _) = c.create_subkey(format!(r".{ext}\OpenWithProgids"))?;
+            owp.set_value(&progid, &"")?;
+            let (e, _) = c.create_subkey(format!(".{ext}"))?;
+            let current: String = e.get_value("").unwrap_or_default();
+            if current != progid {
+                e.set_value("AstraZip.Previous", &current)?;
+                e.set_value("", &progid)?;
+            }
+        } else {
+            let _ = c.delete_subkey_all(&progid);
+            if let Ok(owp) = c.open_subkey_with_flags(format!(r".{ext}\OpenWithProgids"), KEY_ALL_ACCESS) {
+                let _ = owp.delete_value(&progid);
+            }
+            if let Ok(e) = c.open_subkey_with_flags(format!(".{ext}"), KEY_ALL_ACCESS) {
+                let current: String = e.get_value("").unwrap_or_default();
+                if current == progid {
+                    let previous: String = e.get_value("AstraZip.Previous").unwrap_or_default();
+                    let _ = if previous.is_empty() { e.delete_value("") } else { e.set_value("", &previous) };
+                }
+                let _ = e.delete_value("AstraZip.Previous");
+            }
+        }
+        Ok(())
     }
 
     pub fn unregister_all() {

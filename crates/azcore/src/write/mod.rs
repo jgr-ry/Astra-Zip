@@ -102,6 +102,11 @@ pub struct CreateOptions {
     pub root_folder: Option<String>,
     /// Replace `output` if it exists (otherwise a free name is chosen).
     pub overwrite: bool,
+    /// Make a self-extracting .exe (ZIP only): the extractor program first,
+    /// the ZIP right after it. Runs on any Windows PC without Astra Zip.
+    pub sfx: bool,
+    /// The extractor program (`azsfx.exe`); found next to this program when unset.
+    pub sfx_stub: Option<PathBuf>,
 }
 
 impl Default for CreateOptions {
@@ -123,6 +128,8 @@ impl Default for CreateOptions {
             delete_sources: false,
             root_folder: None,
             overwrite: false,
+            sfx: false,
+            sfx_stub: None,
         }
     }
 }
@@ -156,6 +163,22 @@ pub fn suggested_output(sources: &[PathBuf], format: Format) -> PathBuf {
     crate::paths::unique_path(&dir.join(format!("{stem}.{}", format.extension())))
 }
 
+/// Finds the self-extractor program and checks the request fits it.
+fn sfx_stub(opts: &CreateOptions) -> Result<PathBuf> {
+    if opts.format != Format::Zip {
+        return Err(Error::Unsupported("self-extracting archives are made from ZIP".into()));
+    }
+    if opts.password.as_deref().is_some_and(|p| !p.is_empty()) {
+        return Err(Error::Unsupported("a self-extracting archive can't have a password (it couldn't ask for it)".into()));
+    }
+    let candidate = opts.sfx_stub.clone().or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        ["azsfx.exe", "resources/azsfx.exe", "sfx/azsfx.exe"].iter().map(|n| dir.join(n)).find(|p| p.exists())
+    });
+    candidate.filter(|p| p.is_file()).ok_or_else(|| Error::Other("the self-extractor (azsfx.exe) is missing from this installation".into()))
+}
+
 fn unique_output(p: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let parent = p.parent().unwrap_or(Path::new(""));
     let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("archive");
@@ -176,6 +199,8 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     if opts.sources.is_empty() {
         return Err(Error::Other("nothing to compress".into()));
     }
+    let stub = if opts.sfx { Some(sfx_stub(opts)?) } else { None };
+    let opts = &if opts.sfx { CreateOptions { output: opts.output.with_extension("exe"), volume_size: None, ..opts.clone() } } else { opts.clone() };
     // Compressing a file onto itself would destroy it.
     let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if opts.output.is_dir() || opts.sources.iter().any(|s| canon(s) == canon(&opts.output)) {
@@ -206,6 +231,13 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
 
     match opts.format {
         Format::Zip => {
+            let mut file = file;
+            if let Some(stub) = &stub {
+                // The ZIP's offsets then count from the start of the .exe, as
+                // every reader (and our extractor) expects.
+                let mut s = fs::File::open(stub).map_err(|e| Error::at(stub, e))?;
+                std::io::copy(&mut s, &mut file).map_err(|e| Error::at(stub, e))?;
+            }
             let zo = ZipOptions {
                 method: if opts.level == Level::Store { ZipMethod::Store } else { opts.zip_method },
                 level: if opts.zip_method == ZipMethod::Zstd { opts.level.zstd() } else { opts.level.deflate() },

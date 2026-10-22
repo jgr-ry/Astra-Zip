@@ -17,18 +17,22 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-azcore.workspace = true
+azcore = { workspace = true, features = ["rar"] }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+# Dragging files out of an archive into Explorer.
+tauri-plugin-drag = "2"
 parking_lot = "0.12"
 dirs = "6"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+# Saved passwords live in Windows Credential Manager, never in a file.
+keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.55"
 window-vibrancy = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
