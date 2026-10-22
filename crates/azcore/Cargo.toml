@@ -17,7 +17,7 @@ rar = ["dep:unrar"]
 serde.workspace = true
 thiserror.workspace = true
 # Reading ZIP (all common methods + AES/ZipCrypto). Writing ZIP is our own parallel writer.
-zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "zstd", "lzma", "xz", "time"] }
+zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "zstd", "lzma", "xz", "ppmd", "legacy-zip", "time"] }
 sevenz-rust2 = { version = "0.24", features = ["aes256", "compress", "util"] }
 unrar = { version = "0.5", optional = true }
 tar = "0.4"

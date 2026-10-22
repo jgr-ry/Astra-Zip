@@ -1,10 +1,17 @@
 //! Opening archives, listing, extracting, testing and previewing entries.
 
+mod arj;
+mod cab;
+pub(crate) mod generic;
+mod iso;
+mod lzh;
+pub(crate) mod lzw;
 mod plan;
 mod rar;
 mod sevenz;
 mod single;
 mod tar;
+pub(crate) mod uue;
 mod zip;
 
 use std::{
@@ -140,6 +147,11 @@ impl Archive {
             Format::Zip => Box::new(zip::ZipReader::open(Source::open(path)?, path, pw)?),
             Format::SevenZ => Box::new(sevenz::SevenZReader::open(Source::open(path)?, path, pw)?),
             Format::Rar => rar::open(path, pw)?,
+            Format::Iso => iso::open(Source::open(path)?, path)?,
+            Format::Cab => cab::open(Source::open(path)?, path)?,
+            Format::Arj => arj::open(Source::open(path)?, path)?,
+            Format::Lzh => lzh::open(Source::open(path)?, path)?,
+            Format::Uue => uue::open(Source::open(path)?, path)?,
             f if f.is_tar() => Box::new(tar::TarReader::open(Source::open(path)?, path, f)?),
             f if f.is_single_stream() => Box::new(single::SingleReader::open(Source::open(path)?, path, f)?),
             _ => return Err(Error::NotAnArchive),

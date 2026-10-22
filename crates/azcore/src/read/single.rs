@@ -65,6 +65,16 @@ impl SingleReader {
                     }
                 }
             }
+            Format::Lz => {
+                // A single-member lzip file ends with its data size (8 bytes) and member size (8).
+                let mut r = src.reader();
+                if src.len() >= 36 && r.seek(SeekFrom::End(-16)).is_ok() {
+                    let mut b = [0u8; 16];
+                    if r.read_exact(&mut b).is_ok() && u64::from_le_bytes(b[8..16].try_into().unwrap_or_default()) == src.len() {
+                        size = u64::from_le_bytes(b[..8].try_into().unwrap_or_default());
+                    }
+                }
+            }
             _ => {}
         }
         let entry = Entry {

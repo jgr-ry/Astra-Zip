@@ -52,6 +52,12 @@ pub(crate) fn decoder(src: &Arc<Source>, fmt: Format, threads: usize) -> Result<
             d.window_log_max(30)?;
             Box::new(d)
         }
+        Format::TarZ | Format::Z => Box::new(super::lzw::Decoder::new(raw)),
+        Format::TarLz | Format::Lz => {
+            // lzip members concatenate like gzip's; liblzma reads them all.
+            let stream = liblzma::stream::Stream::new_lzip_decoder(3 << 30, liblzma::stream::CONCATENATED).map_err(|e| Error::Other(e.to_string()))?;
+            Box::new(liblzma::bufread::XzDecoder::new_stream(raw, stream))
+        }
         _ => return Err(Error::NotAnArchive),
     })
 }
