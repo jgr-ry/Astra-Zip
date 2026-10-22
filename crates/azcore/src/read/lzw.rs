@@ -87,8 +87,11 @@ impl<R: Read> Decoder<R> {
     }
 
     fn code(&mut self) -> io::Result<Option<u32>> {
-        if self.clear_flag || self.bit_offset >= self.bit_size || self.free_ent > self.max_code {
-            if self.free_ent > self.max_code {
+        // Same widening rule as compress 4.x and gzip's unlzw (which, with -b9,
+        // still widens once to 10 bits: the encoders do the same).
+        let widen = self.free_ent > self.max_code;
+        if self.clear_flag || self.bit_offset >= self.bit_size || widen {
+            if widen {
                 self.n_bits += 1;
                 self.max_code = if self.n_bits == self.max_bits { self.max_max_code } else { (1 << self.n_bits) - 1 };
             }

@@ -81,7 +81,7 @@ export function createMockBackend(): Backend {
   let savedPw: string[] = ['Verano2024!', 'oficina-2026'];
   /** last text written with writeTextFile (the export demo shows it) */
   const written = new Map<string, string>();
-  let shell: ShellIntegration = { supported: true, contextMenu: true, associations: ['zip', 'sevenZ', 'rar', 'tarGz'] };
+  let shell: ShellIntegration = { supported: true, contextMenu: true, associations: ['zip', 'sevenZ', 'rar', 'tarGz'], defaults: ['zip', 'sevenZ', 'tarGz'] };
 
   const hashDemo = typeof location !== 'undefined' ? new URLSearchParams(location.hash.slice(1)) : new URLSearchParams();
   const startup: StartupRequest = (() => {
@@ -352,13 +352,13 @@ export function createMockBackend(): Backend {
         },
       });
     },
-    async extractFiles(paths, dest, smart) {
+    async extractFiles(paths, dest, smart, folder = false) {
       const items: BatchItem[] = paths.map((p, i) => {
         const name = stripArchiveExt(hostBasename(p));
         const parent = dest ?? hostDirname(p);
         if (/descarga-incompleta/i.test(p))
           return { archive: p, dest: null, files: 0, error: err('corrupt', 'El archivo está truncado (faltan 1,8 MB al final).') };
-        return { archive: p, dest: smart ? hostJoin(parent, name) : parent, files: 12 + ((i * 37) % 90), error: null };
+        return { archive: p, dest: smart || folder ? hostJoin(parent, name) : parent, files: 12 + ((i * 37) % 90), error: null };
       });
       return runJob({
         files: paths.map(hostBasename),
@@ -448,6 +448,9 @@ export function createMockBackend(): Backend {
     },
     async startDrag(paths) {
       console.info('[mock] startDrag', paths);
+    },
+    async folderDestination(path) {
+      return hostJoin(hostDirname(path), stripArchiveExt(hostBasename(path)));
     },
     async smartDestination(id, parent) {
       const a = get(id);
@@ -636,8 +639,15 @@ export function createMockBackend(): Backend {
       return { ...shell };
     },
     async setShellIntegration(contextMenu, associations) {
-      shell = { supported: true, contextMenu, associations: [...associations] };
+      shell = { supported: true, contextMenu, associations: [...associations], defaults: shell.defaults.filter((f) => associations.includes(f)) };
       return { ...shell };
+    },
+    async makeDefaultApp() {
+      const all: Format[] = ['zip', 'sevenZ', 'rar', 'tar', 'tarGz', 'tarXz', 'tarBz2', 'tarZst', 'gz', 'xz', 'bz2', 'zst', 'cab', 'arj', 'lzh', 'z', 'lz', 'tarZ', 'tarLz', 'uue'];
+      const associations = [...new Set([...shell.associations, ...all])];
+      // Windows keeps .zip for itself until the user confirms in Settings.
+      shell = { supported: true, contextMenu: shell.contextMenu, associations, defaults: associations.filter((f) => f !== 'zip') };
+      return { status: { ...shell }, openedSettings: true };
     },
     async systemInfo() {
       return {

@@ -92,7 +92,16 @@ pub struct BatchItem {
 
 /// Extracts several archives, each into its own folder ("smart") or all into
 /// `dest`. One damaged archive doesn't stop the rest.
-pub fn extract_many(paths: &[String], dest: Option<&Path>, smart: bool, progress: &Progress) -> Result<Vec<BatchItem>, Error> {
+/// Where each archive goes: straight into the folder, the smart choice, or a
+/// folder named after the archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Into {
+    Here,
+    Smart,
+    Folder,
+}
+
+pub fn extract_many(paths: &[String], dest: Option<&Path>, into: Into, progress: &Progress) -> Result<Vec<BatchItem>, Error> {
     let mut out = Vec::new();
     for p in paths {
         progress.check()?;
@@ -101,7 +110,11 @@ pub fn extract_many(paths: &[String], dest: Option<&Path>, smart: bool, progress
         let item = match Archive::open(path, None) {
             Ok(mut a) => {
                 let parent = dest.map(Path::to_path_buf).or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
-                let target = if smart { a.smart_destination(&parent) } else { parent };
+                let target = match into {
+                    Into::Smart => a.smart_destination(&parent),
+                    Into::Folder => parent.join(azcore::paths::archive_stem(path)),
+                    Into::Here => parent,
+                };
                 let opts = ExtractOptions { dest: target.clone(), overwrite: Overwrite::Rename, ..Default::default() };
                 match a.extract(&opts, None, progress) {
                     Ok(r) => BatchItem { archive: p.clone(), dest: Some(target.to_string_lossy().into_owned()), files: r.files, error: None },

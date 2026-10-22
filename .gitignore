@@ -4,3 +4,5 @@
 /crates/azapp/gen
 *.part
 .DS_Store
+node_modules/
+.astrazip-dev/

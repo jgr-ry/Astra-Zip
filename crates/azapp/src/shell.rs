@@ -12,20 +12,38 @@ pub struct ShellStatus {
     pub supported: bool,
     pub context_menu: bool,
     pub associations: Vec<Format>,
+    /// Formats Windows really opens with Astra Zip on double click (a choice
+    /// made in Windows' "Open with → Always" wins over our registration).
+    pub defaults: Vec<Format>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MakeDefault {
+    pub status: ShellStatus,
+    /// Windows' Settings page was opened to confirm the formats it keeps for itself.
+    pub opened_settings: bool,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 /// Extensions per format we register ("Open with" + our icon).
 pub fn extensions(f: Format) -> &'static [&'static str] {
     match f {
-        Format::Zip => &["zip"],
+        Format::Zip => &["zip", "zipx"],
         Format::SevenZ => &["7z"],
         Format::Rar => &["rar"],
         Format::Tar => &["tar"],
         Format::TarGz | Format::Gz => &["gz", "tgz"],
         Format::TarXz | Format::Xz => &["xz", "txz"],
-        Format::TarBz2 | Format::Bz2 => &["bz2", "tbz2"],
+        Format::TarBz2 | Format::Bz2 => &["bz2", "tbz2", "tbz", "bz"],
         Format::TarZst | Format::Zst => &["zst", "tzst"],
+        Format::Iso => &["iso"],
+        Format::Cab => &["cab"],
+        Format::Arj => &["arj"],
+        Format::Lzh => &["lzh", "lha"],
+        Format::TarZ | Format::Z => &["z", "taz"],
+        Format::TarLz | Format::Lz => &["lz", "tlz"],
+        Format::Uue => &["uue", "uu", "xxe"],
     }
 }
 
@@ -40,15 +58,93 @@ pub fn extra_extensions(any_association: bool) -> &'static [&'static str] {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const REGISTERABLE: [Format; 8] = [Format::Zip, Format::SevenZ, Format::Rar, Format::Tar, Format::Gz, Format::Xz, Format::Bz2, Format::Zst];
+pub const REGISTERABLE: [Format; 15] = [
+    Format::Zip,
+    Format::SevenZ,
+    Format::Rar,
+    Format::Tar,
+    Format::Gz,
+    Format::Xz,
+    Format::Bz2,
+    Format::Zst,
+    Format::Iso,
+    Format::Cab,
+    Format::Arj,
+    Format::Lzh,
+    Format::Z,
+    Format::Lz,
+    Format::Uue,
+];
 
-#[cfg(not(windows))]
-pub fn status() -> ShellStatus {
-    ShellStatus { supported: false, context_menu: false, associations: Vec::new() }
+#[cfg_attr(not(windows), allow(dead_code))]
+/// What "Make default" takes over: every archive format except disc images,
+/// which Windows mounts on double click (they can still be ticked one by one).
+pub const DEFAULT_SET: [Format; 14] = [
+    Format::Zip,
+    Format::SevenZ,
+    Format::Rar,
+    Format::Tar,
+    Format::Gz,
+    Format::Xz,
+    Format::Bz2,
+    Format::Zst,
+    Format::Cab,
+    Format::Arj,
+    Format::Lzh,
+    Format::Z,
+    Format::Lz,
+    Format::Uue,
+];
+
+/// "TAR.GZ" and "GZ" share their extensions (and so on): one registration for both.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn registered_as(f: Format) -> Format {
+    match f {
+        Format::TarGz => Format::Gz,
+        Format::TarXz => Format::Xz,
+        Format::TarBz2 => Format::Bz2,
+        Format::TarZst => Format::Zst,
+        Format::TarZ => Format::Z,
+        Format::TarLz => Format::Lz,
+        other => other,
+    }
+}
+
+/// The other way round: the formats the UI shows for one registration.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn shown_as(f: Format) -> &'static [Format] {
+    match f {
+        Format::Gz => &[Format::Gz, Format::TarGz],
+        Format::Xz => &[Format::Xz, Format::TarXz],
+        Format::Bz2 => &[Format::Bz2, Format::TarBz2],
+        Format::Zst => &[Format::Zst, Format::TarZst],
+        Format::Z => &[Format::Z, Format::TarZ],
+        Format::Lz => &[Format::Lz, Format::TarLz],
+        Format::Zip => &[Format::Zip],
+        Format::SevenZ => &[Format::SevenZ],
+        Format::Rar => &[Format::Rar],
+        Format::Tar => &[Format::Tar],
+        Format::Iso => &[Format::Iso],
+        Format::Cab => &[Format::Cab],
+        Format::Arj => &[Format::Arj],
+        Format::Lzh => &[Format::Lzh],
+        Format::Uue => &[Format::Uue],
+        _ => &[],
+    }
 }
 
 #[cfg(not(windows))]
-pub fn set(_context_menu: bool, _associations: &[Format], _lang: &str) -> Result<ShellStatus, String> {
+pub fn status() -> ShellStatus {
+    ShellStatus { supported: false, context_menu: false, associations: Vec::new(), defaults: Vec::new() }
+}
+
+#[cfg(not(windows))]
+pub fn make_default(_prefs: &crate::settings::Settings) -> Result<MakeDefault, String> {
+    Ok(MakeDefault { status: status(), opened_settings: false })
+}
+
+#[cfg(not(windows))]
+pub fn set(_context_menu: bool, _associations: &[Format], _prefs: &crate::settings::Settings) -> Result<ShellStatus, String> {
     Ok(status())
 }
 
@@ -56,7 +152,7 @@ pub fn set(_context_menu: bool, _associations: &[Format], _lang: &str) -> Result
 pub fn unregister_all() {}
 
 #[cfg(windows)]
-pub use win::{set, status, unregister_all};
+pub use win::{make_default, set, status, unregister_all};
 
 #[cfg(windows)]
 mod win {
@@ -65,10 +161,17 @@ mod win {
     use winreg::{enums::*, RegKey};
 
     use super::*;
-    use crate::i18n::Catalog;
+    use crate::{i18n::Catalog, settings::Settings};
 
     const CLASSES: &str = r"Software\Classes";
     const MENU: &str = "AstraZip";
+    /// Our "registered application" (Settings › Apps › Default apps › Astra Zip).
+    const APP_NAME: &str = "Astra Zip";
+    const CAPABILITIES: &str = r"Software\AstraZip\Capabilities";
+    const REGISTERED_APPS: &str = r"Software\RegisteredApplications";
+    const FILE_EXTS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
+    /// azshell.dll's class id (crates/azshell/src/lib.rs, CLSID_STRING).
+    const MENU_CLSID: &str = "{5B0F2F6E-8A4C-4B8E-9A77-3A7F2D1C4E91}";
 
     fn exe() -> PathBuf {
         std::env::current_exe().unwrap_or_else(|_| PathBuf::from("astra-zip.exe"))
@@ -80,8 +183,13 @@ mod win {
         let name = match ext {
             "tgz" => "gz",
             "txz" => "xz",
-            "tbz2" => "bz2",
+            "tbz2" | "tbz" | "bz" => "bz2",
             "tzst" => "zst",
+            "zipx" => "zip",
+            "lha" => "lzh",
+            "taz" => "z",
+            "tlz" => "lz",
+            "uu" | "xxe" => "uue",
             e => e,
         };
         let exe = exe();
@@ -135,47 +243,114 @@ mod win {
 
     pub fn status() -> ShellStatus {
         let Ok(c) = classes() else {
-            return ShellStatus { supported: true, context_menu: false, associations: Vec::new() };
+            return ShellStatus { supported: true, context_menu: false, associations: Vec::new(), defaults: Vec::new() };
         };
-        let context_menu = c.open_subkey(format!(r"*\shell\{MENU}")).is_ok();
-        let mut associations: Vec<Format> = REGISTERABLE.iter().copied().filter(|f| c.open_subkey(format!("AstraZip.{}", extensions(*f)[0])).is_ok()).collect();
-        // .gz serves both "GZ" and "TAR.GZ" (and so on): report both.
-        for (single, tar) in [(Format::Gz, Format::TarGz), (Format::Xz, Format::TarXz), (Format::Bz2, Format::TarBz2), (Format::Zst, Format::TarZst)] {
-            if associations.contains(&single) {
-                associations.push(tar);
-            }
-        }
-        ShellStatus { supported: true, context_menu, associations }
+        let context_menu = c.open_subkey(format!(r"*\shell\{MENU}")).is_ok() || c.open_subkey(format!(r"*\shellex\ContextMenuHandlers\{MENU}")).is_ok();
+        let registered: Vec<Format> = REGISTERABLE.iter().copied().filter(|f| c.open_subkey(format!("AstraZip.{}", extensions(*f)[0])).is_ok()).collect();
+        let defaults: Vec<Format> = registered.iter().copied().filter(|f| is_default(extensions(*f)[0])).flat_map(|f| shown_as(f).iter().copied()).collect();
+        let associations = registered.iter().flat_map(|f| shown_as(*f).iter().copied()).collect();
+        ShellStatus { supported: true, context_menu, associations, defaults }
     }
 
-    pub fn set(context_menu: bool, associations: &[Format], lang: &str) -> Result<ShellStatus, String> {
-        let cat = Catalog::new(crate::i18n::resolve(lang));
-        // "TAR.GZ" and "GZ" share the .gz/.tgz extensions.
-        let associations: Vec<Format> = associations
-            .iter()
-            .map(|f| match f {
-                Format::TarGz => Format::Gz,
-                Format::TarXz => Format::Xz,
-                Format::TarBz2 => Format::Bz2,
-                Format::TarZst => Format::Zst,
-                other => *other,
-            })
-            .collect();
+    /// Whether a double click on `.ext` opens Astra Zip: the user's own choice
+    /// (UserChoice) if there is one, otherwise the merged class registration.
+    fn is_default(ext: &str) -> bool {
+        let ours = format!("AstraZip.{ext}");
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(choice) = user.open_subkey(format!(r"{FILE_EXTS}\.{ext}\UserChoice")) {
+            let progid: String = choice.get_value("ProgId").unwrap_or_default();
+            return progid.eq_ignore_ascii_case(&ours) || progid.eq_ignore_ascii_case(r"Applications\astra-zip.exe");
+        }
+        let root = RegKey::predef(HKEY_CLASSES_ROOT);
+        root.open_subkey(format!(".{ext}")).and_then(|k| k.get_value::<String, _>("")).is_ok_and(|p| p.eq_ignore_ascii_case(&ours))
+    }
+
+    /// Ticks every archive format, registers Astra Zip as a "registered
+    /// application" and, for the formats Windows still keeps (a choice made
+    /// with "Always use this app" can only be changed by the user), opens
+    /// Settings › Default apps › Astra Zip, where one click confirms them.
+    pub fn make_default(prefs: &Settings) -> Result<MakeDefault, String> {
+        let now = status();
+        let mut wanted: Vec<Format> = now.associations.clone();
+        wanted.extend(DEFAULT_SET);
+        let status = set(now.context_menu, &wanted, prefs)?;
+        let missing = DEFAULT_SET.iter().any(|f| !status.defaults.contains(f));
+        let opened_settings = missing && open_default_apps();
+        Ok(MakeDefault { status, opened_settings })
+    }
+
+    fn open_default_apps() -> bool {
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        // Windows 11 opens Astra Zip's own page; Windows 10 ignores the parameter
+        // and shows the default apps list.
+        let uri = wide("ms-settings:defaultapps?registeredAppUser=Astra%20Zip");
+        let verb = wide("open");
+        let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), uri.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+        r as isize > 32
+    }
+
+    /// Settings › Default apps lists programs found under RegisteredApplications,
+    /// with the extensions their Capabilities say they open.
+    fn register_capabilities(exts: &[&str], exe_s: &str, cat: &Catalog) -> std::io::Result<()> {
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        if exts.is_empty() {
+            if let Ok(r) = user.open_subkey_with_flags(REGISTERED_APPS, KEY_ALL_ACCESS) {
+                let _ = r.delete_value(APP_NAME);
+            }
+            let _ = user.delete_subkey_all(r"Software\AstraZip\Capabilities");
+            let _ = user.delete_subkey_all(format!(r"{CLASSES}\Applications\astra-zip.exe"));
+            return Ok(());
+        }
+        let _ = user.delete_subkey_all(CAPABILITIES);
+        let (cap, _) = user.create_subkey(CAPABILITIES)?;
+        cap.set_value("ApplicationName", &APP_NAME)?;
+        cap.set_value("ApplicationDescription", &cat.t("shell.appDescription", &[]))?;
+        cap.set_value("ApplicationIcon", &format!("\"{exe_s}\",0"))?;
+        let (fa, _) = cap.create_subkey("FileAssociations")?;
+        for ext in exts {
+            fa.set_value(format!(".{ext}"), &format!("AstraZip.{ext}"))?;
+        }
+        let (apps, _) = user.create_subkey(REGISTERED_APPS)?;
+        apps.set_value(APP_NAME, &CAPABILITIES)?;
+        // "Open with" lists the app with its name and the types it handles.
+        let (app, _) = user.create_subkey(format!(r"{CLASSES}\Applications\astra-zip.exe"))?;
+        app.set_value("FriendlyAppName", &APP_NAME)?;
+        let _ = app.delete_subkey_all("SupportedTypes");
+        let (types, _) = app.create_subkey("SupportedTypes")?;
+        for ext in exts {
+            types.set_value(format!(".{ext}"), &"")?;
+        }
+        let (cmd, _) = app.create_subkey(r"shell\open\command")?;
+        cmd.set_value("", &format!("\"{exe_s}\" \"%1\""))?;
+        Ok(())
+    }
+
+    pub fn set(context_menu: bool, associations: &[Format], prefs: &Settings) -> Result<ShellStatus, String> {
+        let cat = Catalog::new(crate::i18n::resolve(&prefs.language));
+        let associations: Vec<Format> = associations.iter().map(|f| registered_as(*f)).collect();
         let associations = associations.as_slice();
         let c = classes().map_err(|e| e.to_string())?;
         let exe = exe();
         let exe_s = exe.to_string_lossy().into_owned();
 
-        // Context menu
+        // Context menu: the WinRAR-style menu (azshell.dll, with the real names and
+        // icons) when it is installed next to the app, plain verbs otherwise.
         for parent in ["*", "Directory"] {
             let _ = c.delete_subkey_all(format!(r"{parent}\shell\{MENU}"));
+            let _ = c.delete_subkey_all(format!(r"{parent}\shellex\ContextMenuHandlers\{MENU}"));
         }
+        let _ = c.delete_subkey_all(format!(r"CLSID\{}", MENU_CLSID));
         for f in REGISTERABLE {
             for ext in extensions(f) {
                 let _ = c.delete_subkey_all(format!(r"SystemFileAssociations\.{ext}\shell\{MENU}"));
             }
         }
-        if context_menu {
+        write_menu_texts(&cat, prefs.default_format.extension()).map_err(|e| e.to_string())?;
+        let dll = exe.parent().map(|d| d.join("azshell.dll")).filter(|d| d.is_file());
+        if let (true, Some(dll)) = (context_menu, &dll) {
+            register_menu_dll(&c, dll).map_err(|e| e.to_string())?;
+        } else if context_menu {
             write_menu(&c, "*", &compress_verbs(&cat)).map_err(|e| e.to_string())?;
             write_menu(&c, "Directory", &compress_verbs(&cat)).map_err(|e| e.to_string())?;
             for f in REGISTERABLE {
@@ -197,8 +372,48 @@ mod win {
         for ext in extra_extensions(true) {
             associate(&c, ext, any, &exe_s, &cat).map_err(|e| e.to_string())?;
         }
+        let mut exts: Vec<&str> = REGISTERABLE.iter().filter(|f| associations.contains(f)).flat_map(|f| extensions(*f).iter().copied()).collect();
+        exts.extend(extra_extensions(any));
+        register_capabilities(&exts, &exe_s, &cat).map_err(|e| e.to_string())?;
         notify();
         Ok(status())
+    }
+
+    /// The texts azshell.dll shows, in the app's language, and the extension
+    /// of "Add to "name.zip"" (the default format).
+    fn write_menu_texts(cat: &Catalog, ext: &str) -> std::io::Result<()> {
+        let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\AstraZip\Menu")?;
+        for (name, key) in [
+            ("menu", "shell.menu"),
+            ("open", "shell.open"),
+            ("extractFiles", "shell.extractFiles"),
+            ("extractInto", "shell.extractInto"),
+            ("extractHere", "shell.extractHere"),
+            ("addArchive", "shell.addArchive"),
+            ("addTo", "shell.addTo"),
+        ] {
+            k.set_value(name, &cat.t(key, &[]))?;
+        }
+        k.set_value("ext", &ext)?;
+        Ok(())
+    }
+
+    /// A per-user COM server: Explorer loads it for files ("*") and folders.
+    fn register_menu_dll(c: &RegKey, dll: &std::path::Path) -> std::io::Result<()> {
+        let clsid = MENU_CLSID;
+        let (k, _) = c.create_subkey(format!(r"CLSID\{clsid}"))?;
+        k.set_value("", &"Astra Zip menu")?;
+        let (server, _) = k.create_subkey("InprocServer32")?;
+        server.set_value("", &dll.to_string_lossy().as_ref())?;
+        server.set_value("ThreadingModel", &"Apartment")?;
+        for parent in ["*", "Directory"] {
+            let (h, _) = c.create_subkey(format!(r"{parent}\shellex\ContextMenuHandlers\{MENU}"))?;
+            h.set_value("", &clsid)?;
+        }
+        // Some policies only load approved extensions; HKCU approval is enough for ours.
+        let (approved, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved")?;
+        approved.set_value(clsid, &"Astra Zip")?;
+        Ok(())
     }
 
     /// Registers (or removes) our ProgID for one extension. When turned on,
@@ -242,6 +457,11 @@ mod win {
     }
 
     pub fn unregister_all() {
-        let _ = set(false, &[], "system");
+        let _ = set(false, &[], &Settings::default());
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let _ = user.delete_subkey_all(r"Software\AstraZip\Menu");
+        if let Ok(a) = user.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved", KEY_ALL_ACCESS) {
+            let _ = a.delete_value(MENU_CLSID);
+        }
     }
 }

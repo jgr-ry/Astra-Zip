@@ -9,7 +9,13 @@
     "extractHere": "Extract here",
     "extractTo": "Extract to…",
     "fileType": "{ext} archive",
-    "volume": "Split archive piece"
+    "volume": "Split archive piece",
+    "appDescription": "Compress and extract ZIP, RAR, 7Z, TAR, ISO, CAB and many more.",
+    "extractFiles": "Extract files…",
+    "extractInto": "Extract to \"{name}\\\"",
+    "addArchive": "Add to archive…",
+    "addTo": "Add to \"{name}\"",
+    "test": "Test archive"
   },
   "updates": {
     "noticeTitle": "A new version is out",

@@ -27,7 +27,7 @@ add(
 );
 add('text', 'txt md markdown log ini cfg conf env csv tsv rtf nfo diz gitignore editorconfig lock');
 add('pdf', 'pdf');
-add('archive', 'zip 7z rar tar gz tgz xz txz bz2 tbz2 zst tar.gz tar.xz tar.bz2 tar.zst cab iso lz4 lzma dmg arj z001 001');
+add('archive', 'zip zipx 7z rar tar gz tgz xz txz bz2 bz tbz tbz2 zst tzst tar.gz tar.xz tar.bz2 tar.zst tar.z tar.lz taz tlz z lz cab iso udf arj lzh lha uue uu xxe cbz cbr cb7 lz4 lzma dmg z001 001');
 add('exe', 'exe msi app dll so dylib bin apk deb rpm appimage com');
 add('font', 'ttf otf woff woff2 eot');
 add('sheet', 'xls xlsx ods numbers');
@@ -62,6 +62,15 @@ export const FORMAT_LABEL: Record<Format, string> = {
   xz: 'XZ',
   bz2: 'BZ2',
   zst: 'ZST',
+  iso: 'ISO',
+  cab: 'CAB',
+  arj: 'ARJ',
+  lzh: 'LZH',
+  z: 'Z',
+  lz: 'LZ',
+  tarZ: 'TAR.Z',
+  tarLz: 'TAR.LZ',
+  uue: 'UUE',
 };
 
 export const FORMAT_EXT: Record<Format, string> = {
@@ -77,6 +86,15 @@ export const FORMAT_EXT: Record<Format, string> = {
   xz: '.xz',
   bz2: '.bz2',
   zst: '.zst',
+  iso: '.iso',
+  cab: '.cab',
+  arj: '.arj',
+  lzh: '.lzh',
+  z: '.Z',
+  lz: '.lz',
+  tarZ: '.tar.Z',
+  tarLz: '.tar.lz',
+  uue: '.uue',
 };
 
 /** Accent-ish colour per format, for badges. */
@@ -93,6 +111,15 @@ export const FORMAT_TINT: Record<Format, string> = {
   xz: '#0e7490',
   bz2: '#9333ea',
   zst: '#db2777',
+  iso: '#0284c7',
+  cab: '#65a30d',
+  arj: '#ea580c',
+  lzh: '#ca8a04',
+  z: '#0891b2',
+  lz: '#c026d3',
+  tarZ: '#0891b2',
+  tarLz: '#c026d3',
+  uue: '#64748b',
 };
 
 export function formatFromName(name: string): Format | null {
@@ -125,13 +152,49 @@ export function formatFromName(name: string): Format | null {
       return 'bz2';
     case 'zst':
       return 'zst';
+    case 'iso':
+    case 'udf':
+      return 'iso';
+    case 'cab':
+      return 'cab';
+    case 'arj':
+      return 'arj';
+    case 'lzh':
+    case 'lha':
+      return 'lzh';
+    case 'z':
+      return 'z';
+    case 'lz':
+      return 'lz';
+    case 'tar.z':
+    case 'taz':
+      return 'tarZ';
+    case 'tar.lz':
+    case 'tlz':
+      return 'tarLz';
+    case 'uue':
+    case 'uu':
+    case 'xxe':
+      return 'uue';
+    case 'zipx':
+    case 'jar':
+    case 'apk':
+    case 'cbz':
+      return 'zip';
+    case 'cbr':
+      return 'rar';
+    case 'cb7':
+      return 'sevenZ';
   }
   return null;
 }
 
-export const ARCHIVE_EXTENSIONS = ['zip', '7z', 'rar', 'tar', 'gz', 'tgz', 'xz', 'txz', 'bz2', 'tbz2', 'zst', '001'];
+export const ARCHIVE_EXTENSIONS = [
+  'zip', 'zipx', '7z', 'rar', 'tar', 'gz', 'tgz', 'xz', 'txz', 'bz2', 'bz', 'tbz', 'tbz2', 'zst', 'tzst', 'iso', 'img', 'udf', 'cab', 'arj', 'lzh', 'lha',
+  'z', 'taz', 'lz', 'tlz', 'uue', 'uu', 'xxe', 'jar', 'apk', 'cbz', 'cbr', 'cb7', 'epub', '001',
+];
 
-export const isSingleFileFormat = (f: Format) => f === 'gz' || f === 'xz' || f === 'bz2' || f === 'zst';
+export const isSingleFileFormat = (f: Format) => f === 'gz' || f === 'xz' || f === 'bz2' || f === 'zst' || f === 'z' || f === 'lz';
 
 /** Photos, videos and already-compressed files that smartStore leaves uncompressed. */
 export function isIncompressible(name: string): boolean {

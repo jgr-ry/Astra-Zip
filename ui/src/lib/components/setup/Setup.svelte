@@ -12,7 +12,9 @@
   import type { Accent, Format, Language, Settings as S } from '../../api';
   import { FORMAT_EXT, FORMAT_LABEL } from '../../util/filetypes';
 
-  const ASSOC: Format[] = ['zip', 'sevenZ', 'rar', 'tar', 'tarGz', 'tarXz', 'tarBz2', 'tarZst', 'gz', 'xz', 'bz2', 'zst'];
+  const ASSOC: Format[] = ['zip', 'sevenZ', 'rar', 'tar', 'tarGz', 'tarXz', 'tarBz2', 'tarZst', 'gz', 'xz', 'bz2', 'zst', 'iso', 'cab', 'arj', 'lzh', 'z', 'lz', 'uue'];
+  // Disc images open in Windows (it mounts them) unless ticked.
+  const ASSOC_DEFAULT: Format[] = ASSOC.filter((f) => f !== 'iso');
   const ACCENTS: { id: Accent; color: string }[] = [
     { id: 'blue', color: '#007aff' },
     { id: 'purple', color: '#953d96' },
@@ -34,7 +36,8 @@
 
   // integration choices are applied on finish (or on leaving the step)
   let contextMenu = $state(true);
-  let assoc = $state<Format[]>([...ASSOC]);
+  let assoc = $state<Format[]>([...ASSOC_DEFAULT]);
+  let defaultApp = $state(true);
   let checkUpdates = $state(settings.value.checkUpdates);
 
   const systemName = $derived(NATIVE_NAMES[i18n.system]);
@@ -53,6 +56,7 @@
 
   async function finish(skipped: boolean) {
     if (!skipped && windows && step !== 'done') await settings.updateShell(contextMenu, assoc);
+    if (!skipped && windows && defaultApp) await settings.makeDefault();
     await settings.update({ setupDone: true, checkUpdates });
     ui.setup = false;
   }
@@ -184,6 +188,10 @@
               <div class="row">
                 <span class="label">{t('setup.explorerMenu')}<small>{t('setup.explorerMenuHint')}</small></span>
                 <Toggle bind:checked={contextMenu} label={t('setup.explorerMenu')} />
+              </div>
+              <div class="row">
+                <span class="label">{t('settings.defaultAppTitle')}<small>{t('setup.defaultAppHint')}</small></span>
+                <Toggle bind:checked={defaultApp} label={t('settings.defaultAppTitle')} />
               </div>
             </div>
             <div class="fmt-head">

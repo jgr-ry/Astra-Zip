@@ -457,22 +457,30 @@ export async function handleStartup(req: StartupRequest) {
     }
     case 'extractTo':
       if (!first) return;
+      // Several archives: one batch, asking where to put them all.
+      if (req.paths.length > 1) {
+        offerBatch(req.paths);
+        return;
+      }
       if (await openArchive(first)) ui.sheet = { type: 'extract', selection: [], whatSelection: false };
       return;
     case 'extractHere':
     case 'extractSmart':
+    case 'extractFolder': {
       if (!first) return;
+      const mode = req.action === 'extractSmart' ? 'smart' : req.action === 'extractFolder' ? 'folder' : 'here';
       if (req.paths.length > 1) {
-        await batchStartup(req.paths, req.action === 'extractSmart', req.standalone);
+        await batchStartup(req.paths, mode, req.standalone);
         return;
       }
-      await standaloneExtract(req.paths, req.action === 'extractSmart', req.standalone);
+      await standaloneExtract(req.paths, mode, req.standalone);
       return;
+    }
   }
 }
 
 /** Explorer "Extraer aquí" / "Extraer en carpeta": only the progress HUD, the window closes when done. */
-async function standaloneExtract(paths: string[], smart: boolean, standalone: boolean) {
+async function standaloneExtract(paths: string[], mode: 'here' | 'smart' | 'folder', standalone: boolean) {
   if (standalone) {
     ui.view = 'standalone';
     void api.window.setCompact(true);
@@ -502,7 +510,7 @@ async function standaloneExtract(paths: string[], smart: boolean, standalone: bo
     }
     const parent = hostDirname(path);
     try {
-      const dest = smart ? await api.smartDestination(opened.id, parent) : parent;
+      const dest = mode === 'smart' ? await api.smartDestination(opened.id, parent) : mode === 'folder' ? await api.folderDestination(path) : parent;
       const run = () =>
         jobs.run<ExtractReport>(
           () =>
@@ -549,12 +557,12 @@ async function standaloneExtract(paths: string[], smart: boolean, standalone: bo
 }
 
 /** Several archives from Explorer: one batch job, each next to itself. */
-async function batchStartup(paths: string[], smart: boolean, standalone: boolean) {
+async function batchStartup(paths: string[], mode: 'here' | 'smart' | 'folder', standalone: boolean) {
   if (standalone) {
     ui.view = 'standalone';
     void api.window.setCompact(true);
   }
-  const items = await extractBatch(paths, null, smart, { silent: standalone });
+  const items = await extractBatch(paths, null, mode === 'smart', { silent: standalone, folder: mode === 'folder' });
   const ok = !!items && items.every((i) => !i.error);
   if (standalone && !ok && items) {
     void api.window.setCompact(false);
@@ -761,10 +769,10 @@ export function offerBatch(paths: string[]) {
   ui.sheet = { type: 'batch', paths };
 }
 
-export async function extractBatch(paths: string[], dest: string | null, smart: boolean, opts: { silent?: boolean } = {}): Promise<BatchItem[] | null> {
+export async function extractBatch(paths: string[], dest: string | null, smart: boolean, opts: { silent?: boolean; folder?: boolean } = {}): Promise<BatchItem[] | null> {
   try {
     const items = await jobs.run<BatchItem[]>(
-      () => api.extractFiles(paths, dest, smart),
+      () => api.extractFiles(paths, dest, smart, opts.folder ?? false),
       'extract',
       paths.length === 1 ? hostBasename(paths[0]) : t('batch.title', { count: paths.length }).replace(/^\S+\s/, ''),
     );

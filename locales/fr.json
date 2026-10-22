@@ -9,7 +9,13 @@
     "extractHere": "Extraire ici",
     "extractTo": "Extraire vers…",
     "fileType": "Archive {ext}",
-    "volume": "Partie d'archive fractionnée"
+    "volume": "Partie d'archive fractionnée",
+    "appDescription": "Compressez et extrayez ZIP, RAR, 7Z, TAR, ISO, CAB et bien d'autres.",
+    "extractFiles": "Extraire les fichiers…",
+    "extractInto": "Extraire vers \"{name}\\\"",
+    "addArchive": "Ajouter à l'archive…",
+    "addTo": "Ajouter à \"{name}\"",
+    "test": "Tester l'archive"
   },
   "updates": {
     "noticeTitle": "Une nouvelle version est disponible",

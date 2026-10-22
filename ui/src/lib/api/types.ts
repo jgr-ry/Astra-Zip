@@ -28,7 +28,17 @@ export type Format =
   | 'gz'
   | 'xz'
   | 'bz2'
-  | 'zst';
+  | 'zst'
+  // Read-only, as in WinRAR:
+  | 'iso'
+  | 'cab'
+  | 'arj'
+  | 'lzh'
+  | 'z'
+  | 'lz'
+  | 'tarZ'
+  | 'tarLz'
+  | 'uue';
 export type Level = 'store' | 'fastest' | 'fast' | 'normal' | 'maximum' | 'ultra';
 export type ZipMethod = 'store' | 'deflate' | 'zstd';
 export type Overwrite = 'ask' | 'replace' | 'skip' | 'rename' | 'newer';
@@ -217,6 +227,7 @@ export type StartupAction =
   | 'open'
   | 'extractHere'
   | 'extractSmart'
+  | 'extractFolder'
   | 'extractTo'
   | 'compress'
   | 'compressTo';
@@ -240,6 +251,14 @@ export interface ShellIntegration {
   supported: boolean;
   contextMenu: boolean;
   associations: Format[];
+  /** Formats Windows really opens with Astra Zip (a choice made in Windows wins over ours). */
+  defaults: Format[];
+}
+
+export interface MakeDefaultResult {
+  status: ShellIntegration;
+  /** Windows' Settings page was opened so the user can confirm the formats Windows keeps. */
+  openedSettings: boolean;
 }
 
 export interface SystemInfo {
@@ -397,7 +416,10 @@ export interface Backend {
   reloadArchive(id: number): Promise<OpenedArchive>;
   extract(id: number, options: ExtractOptions, deleteAfter?: boolean): Promise<number>;
   /** batch: each archive into its own folder (smart) or all into `dest`; job result BatchItem[] */
-  extractFiles(paths: string[], dest: string | null, smart: boolean): Promise<number>;
+  /** `folder`: into a folder named after each archive (WinRAR's "Extract to "name\""). */
+  extractFiles(paths: string[], dest: string | null, smart: boolean, folder?: boolean): Promise<number>;
+  /** The folder named after an archive, next to it. */
+  folderDestination(path: string): Promise<string>;
   /** job result ScanReport */
   scanArchive(id: number): Promise<number>;
   /** job result FindReport */
@@ -435,6 +457,7 @@ export interface Backend {
   openPath(path: string): Promise<void>;
   shellIntegration(): Promise<ShellIntegration>;
   setShellIntegration(contextMenu: boolean, associations: Format[]): Promise<ShellIntegration>;
+  makeDefaultApp(): Promise<MakeDefaultResult>;
   systemInfo(): Promise<SystemInfo>;
   pathInfo(paths: string[]): Promise<PathInfo[]>;
   languages(): Promise<Languages>;

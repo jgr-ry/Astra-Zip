@@ -57,7 +57,29 @@
 
   const FORMATS: Format[] = ['zip', 'sevenZ', 'tarXz', 'tarZst', 'tarGz'];
   const LEVELS: Level[] = ['store', 'fastest', 'fast', 'normal', 'maximum', 'ultra'];
-  const ASSOC: Format[] = ['zip', 'sevenZ', 'rar', 'tar', 'tarGz', 'tarXz', 'tarBz2', 'tarZst', 'gz', 'xz', 'bz2', 'zst'];
+  const ASSOC: Format[] = ['zip', 'sevenZ', 'rar', 'tar', 'tarGz', 'tarXz', 'tarBz2', 'tarZst', 'gz', 'xz', 'bz2', 'zst', 'iso', 'cab', 'arj', 'lzh', 'z', 'lz', 'uue'];
+  /** What "Make default" covers (disc images stay with Windows, which mounts them). */
+  const DEFAULT_SET: Format[] = ASSOC.filter((f) => f !== 'iso');
+  const isDefaultApp = $derived(DEFAULT_SET.every((f) => settings.shell.defaults.includes(f)));
+  let makingDefault = $state(false);
+  let confirmInWindows = $state(false);
+
+  async function makeDefault() {
+    makingDefault = true;
+    confirmInWindows = await settings.makeDefault();
+    makingDefault = false;
+  }
+
+  // Back from Windows' Settings: see what it now opens with Astra Zip.
+  $effect(() => {
+    if (!confirmInWindows) return;
+    const again = () => void settings.refreshShell();
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  });
+  $effect(() => {
+    if (isDefaultApp) confirmInWindows = false;
+  });
 
   const threadOptions = $derived([
     { value: 0, label: t('common.automatic') },
@@ -309,6 +331,21 @@
           </div>
         {:else if current.id === 'integration'}
           <div>
+            <div class="group default-app" class:ok={isDefaultApp}>
+              <span class="da-icon" aria-hidden="true"><Icon name={isDefaultApp ? 'checkCircle' : 'star'} size={20} stroke={1.7} /></span>
+              <span class="label">
+                {isDefaultApp ? t('settings.defaultAppOn') : t('settings.defaultAppTitle')}
+                <small>{isDefaultApp ? t('settings.defaultAppOnHint') : t('settings.defaultAppHint')}</small>
+              </span>
+              {#if !isDefaultApp}
+                <button type="button" class="btn primary" disabled={makingDefault} onclick={makeDefault}>{t('settings.defaultAppButton')}</button>
+              {/if}
+            </div>
+            {#if confirmInWindows && !isDefaultApp}
+              <p class="group-foot confirm" role="status"><Icon name="info" size={13} stroke={1.8} />{t('settings.defaultAppConfirm')}</p>
+            {/if}
+          </div>
+          <div>
             <div class="group">
               <div class="row">
                 <span class="label">{t('settings.contextMenu')}<small>{t('settings.contextMenuHint')}</small></span>
@@ -325,6 +362,9 @@
                     <span class="fmt-cell">
                       <FileIcon kind="archive" size={30} ext={FORMAT_EXT[f].slice(1)} />
                       <span class="fmt">{FORMAT_LABEL[f]}</span>
+                      {#if settings.shell.associations.includes(f) && !settings.shell.defaults.includes(f)}
+                        <span class="other-app" title={t('settings.otherAppHint')}><Icon name="warning" size={11} stroke={1.8} /></span>
+                      {/if}
                     </span>
                   </Checkbox>
                 {/each}
@@ -562,6 +602,48 @@
   }
   .swatch:focus-visible {
     box-shadow: 0 0 0 3px var(--focus);
+  }
+  .default-app {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+  }
+  .default-app .label {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .default-app .label small {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    line-height: 1.35;
+  }
+  .da-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    color: #fff;
+    background: linear-gradient(180deg, #ffcf5c, #f59e0b);
+  }
+  .default-app.ok .da-icon {
+    background: linear-gradient(180deg, #5fe07c, #28a745);
+  }
+  .confirm {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    color: var(--text);
+  }
+  .other-app {
+    display: inline-grid;
+    color: #d97706;
   }
   .assoc {
     display: grid;

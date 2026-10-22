@@ -87,7 +87,7 @@ pub fn unique_path(p: &Path) -> PathBuf {
 /// Splits "a.tar.gz" into ("a", ".tar.gz") and "a.txt" into ("a", ".txt").
 pub fn split_ext(name: &str) -> (&str, &str) {
     let lower = name.to_ascii_lowercase();
-    for double in [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"] {
+    for double in [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.z", ".tar.lz"] {
         if lower.ends_with(double) && name.len() > double.len() {
             let cut = name.len() - double.len();
             return (&name[..cut], &name[cut..]);

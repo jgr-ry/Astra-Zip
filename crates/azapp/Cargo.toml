@@ -40,7 +40,7 @@ base64 = "0.22"
 keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.55"
 window-vibrancy = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.6"

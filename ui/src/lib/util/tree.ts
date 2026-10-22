@@ -59,7 +59,7 @@ export function segments(path: string): { name: string; path: string }[] {
 /** Extension in lower case without the dot, handling ".tar.gz" style double extensions. */
 export function extension(name: string): string {
   const lower = name.toLowerCase();
-  const m = lower.match(/\.(tar\.(gz|xz|bz2|zst))$/);
+  const m = lower.match(/\.(tar\.(gz|xz|bz2|zst|z|lz))$/);
   if (m) return m[1];
   const i = lower.lastIndexOf('.');
   return i <= 0 ? '' : lower.slice(i + 1);

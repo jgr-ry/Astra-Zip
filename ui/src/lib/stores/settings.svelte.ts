@@ -32,7 +32,7 @@ class SettingsStore {
     downloads: null,
     documents: null,
   });
-  shell = $state<ShellIntegration>({ supported: false, contextMenu: false, associations: [] });
+  shell = $state<ShellIntegration>({ supported: false, contextMenu: false, associations: [], defaults: [] });
   systemDark = $state(media?.matches ?? false);
   loaded = $state(false);
   languages = $state<Languages>({ current: 'es', system: 'es', available: LOCALES.map((c) => [c, NATIVE_NAMES[c]] as [string, string]) });
@@ -89,6 +89,27 @@ class SettingsStore {
       this.apply();
     } catch (e) {
       console.error('setSettings failed', e);
+    }
+  }
+
+  /** Makes Astra Zip the default for archives; true when Windows' Settings was opened to confirm. */
+  async makeDefault(): Promise<boolean> {
+    try {
+      const r = await api.makeDefaultApp();
+      this.shell = r.status;
+      return r.openedSettings;
+    } catch (e) {
+      console.error('makeDefaultApp failed', e);
+      return false;
+    }
+  }
+
+  /** Re-reads what Windows opens with Astra Zip (after the user confirms in Settings). */
+  async refreshShell() {
+    try {
+      this.shell = await api.shellIntegration();
+    } catch {
+      /* keep what we have */
     }
   }
 

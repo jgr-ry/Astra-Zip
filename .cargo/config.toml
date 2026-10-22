@@ -1,0 +1,8 @@
+# Windows: link the C runtime statically, so the programs (and the Explorer
+# extension, which loads inside explorer.exe) never need the Visual C++
+# Redistributable. Self-extracting archives in particular must run anywhere.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

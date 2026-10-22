@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/azcore", "crates/azcli", "crates/azapp", "crates/azsfx"]
-default-members = ["crates/azcore", "crates/azcli", "crates/azsfx"]
+members = ["crates/azcore", "crates/azcli", "crates/azapp", "crates/azsfx", "crates/azshell"]
+default-members = ["crates/azcore", "crates/azcli", "crates/azsfx", "crates/azshell"]
 resolver = "2"
 
 [workspace.package]

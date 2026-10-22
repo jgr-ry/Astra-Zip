@@ -152,8 +152,20 @@ fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: Extract
 }
 
 #[tauri::command(rename_all = "camelCase")]
-fn extract_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, dest: Option<String>, smart: bool) -> u32 {
-    jobs::spawn(&app, &state.jobs, move |ctx| extras::extract_many(&paths, dest.as_deref().map(Path::new), smart, &ctx.progress))
+fn extract_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, dest: Option<String>, smart: bool, folder: Option<bool>) -> u32 {
+    let into = match (folder, smart) {
+        (Some(true), _) => extras::Into::Folder,
+        (_, true) => extras::Into::Smart,
+        _ => extras::Into::Here,
+    };
+    jobs::spawn(&app, &state.jobs, move |ctx| extras::extract_many(&paths, dest.as_deref().map(Path::new), into, &ctx.progress))
+}
+
+/// The folder named after an archive, next to it ("Extract to "Photos\"").
+#[tauri::command(rename_all = "camelCase")]
+fn folder_destination(path: String) -> String {
+    let p = Path::new(&path);
+    p.parent().unwrap_or(Path::new("")).join(azcore::paths::archive_stem(p)).to_string_lossy().into_owned()
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -400,14 +412,18 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 
 #[tauri::command(rename_all = "camelCase")]
 fn set_settings(state: State<'_, AppState>, settings: Settings) -> Settings {
-    let old_lang = state.settings.lock().language.clone();
+    let (old_lang, old_format) = {
+        let s = state.settings.lock();
+        (s.language.clone(), s.default_format)
+    };
     settings::save(&settings);
     *state.settings.lock() = settings.clone();
-    // The Explorer menu speaks the app's language: rewrite it when that changes.
-    if i18n::resolve(&old_lang) != i18n::resolve(&settings.language) {
+    // The Explorer menu speaks the app's language and names "Add to "x.zip""
+    // with the default format: rewrite it when either changes.
+    if i18n::resolve(&old_lang) != i18n::resolve(&settings.language) || old_format != settings.default_format {
         let st = shell::status();
         if st.supported && (st.context_menu || !st.associations.is_empty()) {
-            let _ = shell::set(st.context_menu, &st.associations, &settings.language);
+            let _ = shell::set(st.context_menu, &st.associations, &settings);
         }
     }
     settings
@@ -464,8 +480,14 @@ fn shell_integration() -> shell::ShellStatus {
 
 #[tauri::command(rename_all = "camelCase")]
 fn set_shell_integration(state: State<'_, AppState>, context_menu: bool, associations: Vec<Format>) -> Result<shell::ShellStatus, String> {
-    let lang = state.settings.lock().language.clone();
-    shell::set(context_menu, &associations, &lang)
+    let prefs = state.settings.lock().clone();
+    shell::set(context_menu, &associations, &prefs)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn make_default_app(state: State<'_, AppState>) -> Result<shell::MakeDefault, String> {
+    let prefs = state.settings.lock().clone();
+    shell::make_default(&prefs)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -570,8 +592,16 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     // Installer hooks
     if args.iter().any(|a| a == "--register") {
-        let lang = settings::load().language;
-        let _ = shell::set(true, &shell::REGISTERABLE, &lang);
+        // First install: the menu and every archive format but disc images.
+        // An update keeps what the user chose and only refreshes the paths
+        // (the program may have moved) and the menu extension.
+        let prefs = settings::load();
+        let st = shell::status();
+        let _ = if settings::fresh_install() || (!st.context_menu && st.associations.is_empty() && !prefs.setup_done) {
+            shell::set(true, &shell::DEFAULT_SET, &prefs)
+        } else {
+            shell::set(st.context_menu, &st.associations, &prefs)
+        };
         return;
     }
     if args.iter().any(|a| a == "--unregister") {
@@ -639,6 +669,7 @@ pub fn run() {
             reload_archive,
             extract,
             smart_destination,
+            folder_destination,
             test_archive,
             create_archive,
             suggest_output,
@@ -662,6 +693,7 @@ pub fn run() {
             open_path,
             shell_integration,
             set_shell_integration,
+            make_default_app,
             system_info,
             path_info,
             extract_files,

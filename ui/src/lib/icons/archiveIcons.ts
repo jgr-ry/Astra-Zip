@@ -4,7 +4,7 @@ import { extension } from '../util/tree';
 const big = import.meta.glob('./files/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const small = import.meta.glob('./files/small/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
-export type ArchiveIconId = 'zip' | 'rar' | '7z' | 'tar' | 'gz' | 'xz' | 'bz2' | 'zst' | '001' | 'exe';
+export type ArchiveIconId = 'zip' | 'rar' | '7z' | 'tar' | 'gz' | 'xz' | 'bz2' | 'zst' | 'iso' | 'cab' | 'arj' | 'lzh' | 'z' | 'lz' | 'uue' | '001' | 'exe';
 
 /** Which icon an archive file name gets; null when it is not an archive we draw. */
 export function archiveIconId(name: string, opts: { sfx?: boolean } = {}): ArchiveIconId | null {
@@ -14,11 +14,37 @@ export function archiveIconId(name: string, opts: { sfx?: boolean } = {}): Archi
   const ext = extension(lower);
   switch (ext) {
     case 'zip':
+    case 'zipx':
+    case 'cbz':
       return 'zip';
     case 'rar':
+    case 'cbr':
       return 'rar';
     case '7z':
+    case 'cb7':
       return '7z';
+    case 'iso':
+    case 'udf':
+      return 'iso';
+    case 'cab':
+      return 'cab';
+    case 'arj':
+      return 'arj';
+    case 'lzh':
+    case 'lha':
+      return 'lzh';
+    case 'z':
+    case 'taz':
+    case 'tar.z':
+      return 'z';
+    case 'lz':
+    case 'tlz':
+    case 'tar.lz':
+      return 'lz';
+    case 'uue':
+    case 'uu':
+    case 'xxe':
+      return 'uue';
     case 'tar':
       return 'tar';
     case 'gz':
@@ -30,10 +56,13 @@ export function archiveIconId(name: string, opts: { sfx?: boolean } = {}): Archi
     case 'tar.xz':
       return 'xz';
     case 'bz2':
+    case 'bz':
+    case 'tbz':
     case 'tbz2':
     case 'tar.bz2':
       return 'bz2';
     case 'zst':
+    case 'tzst':
     case 'tar.zst':
       return 'zst';
   }

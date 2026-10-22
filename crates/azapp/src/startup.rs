@@ -1,7 +1,7 @@
 //! What the app was asked to do when launched: by double-clicking an archive,
 //! from the Explorer context menu, or from another app.
 //!
-//! Command line: `astra-zip [--extract-here|--extract-smart|--extract-to|--compress|--compress-to] <paths…>`.
+//! Command line: `astra-zip [--extract-here|--extract-smart|--extract-folder|--extract-to|--compress|--compress-to] <paths…>`.
 //! Plain paths open an archive (or start compressing when they aren't archives).
 
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ pub enum Action {
     Open,
     ExtractHere,
     ExtractSmart,
+    /// Into a folder named after the archive ("Extract to "Photos\"", as WinRAR).
+    ExtractFolder,
     ExtractTo,
     Compress,
     CompressTo,
@@ -37,6 +39,7 @@ pub fn parse(args: &[String], cwd: Option<&Path>) -> StartupRequest {
         match a.as_str() {
             "--extract-here" => action = Action::ExtractHere,
             "--extract-smart" => action = Action::ExtractSmart,
+            "--extract-folder" => action = Action::ExtractFolder,
             "--extract-to" => action = Action::ExtractTo,
             "--compress" => action = Action::Compress,
             "--compress-to" => action = Action::CompressTo,
@@ -56,7 +59,7 @@ pub fn parse(args: &[String], cwd: Option<&Path>) -> StartupRequest {
         let all_archives = paths.iter().all(|p| is_archive(Path::new(p)));
         action = if all_archives { Action::Open } else { Action::Compress };
     }
-    let standalone = matches!(action, Action::ExtractHere | Action::ExtractSmart | Action::CompressTo);
+    let standalone = matches!(action, Action::ExtractHere | Action::ExtractSmart | Action::ExtractFolder | Action::CompressTo);
     StartupRequest { action, paths, standalone }
 }
 

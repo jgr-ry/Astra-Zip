@@ -9,7 +9,13 @@
     "extractHere": "Hier entpacken",
     "extractTo": "Entpacken nach…",
     "fileType": "{ext}-Archiv",
-    "volume": "Teil eines geteilten Archivs"
+    "volume": "Teil eines geteilten Archivs",
+    "appDescription": "ZIP, RAR, 7Z, TAR, ISO, CAB und vieles mehr packen und entpacken.",
+    "extractFiles": "Dateien entpacken…",
+    "extractInto": "Entpacken nach \"{name}\\\"",
+    "addArchive": "Zum Archiv hinzufügen…",
+    "addTo": "Zu \"{name}\" hinzufügen",
+    "test": "Archiv testen"
   },
   "updates": {
     "noticeTitle": "Eine neue Version ist da",

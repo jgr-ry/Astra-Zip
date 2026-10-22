@@ -37,7 +37,8 @@ export function createTauriBackend(): Backend {
     setPassword: (id, password) => call('setPassword', { id, password }),
     reloadArchive: (id) => call('reloadArchive', { id }),
     extract: (id, options, deleteAfter) => call('extract', { id, options, deleteAfter: deleteAfter ?? false }),
-    extractFiles: (paths, dest, smart) => call('extractFiles', { paths, dest, smart }),
+    extractFiles: (paths, dest, smart, folder = false) => call('extractFiles', { paths, dest, smart, folder }),
+    folderDestination: (path) => call('folderDestination', { path }),
     scanArchive: (id) => call('scanArchive', { id }),
     findInArchives: (root, pattern, recursive) => call('findInArchives', { root, pattern, recursive }),
     extractToTemp: (id, paths) => call('extractToTemp', { id, paths }),
@@ -80,6 +81,7 @@ export function createTauriBackend(): Backend {
     shellIntegration: () => call('shellIntegration'),
     setShellIntegration: (contextMenu, associations) =>
       call('setShellIntegration', { contextMenu, associations }),
+    makeDefaultApp: () => call('makeDefaultApp'),
     systemInfo: () => call('systemInfo'),
     pathInfo: (paths) => call('pathInfo', { paths }),
     languages: () => call('languages'),
