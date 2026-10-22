@@ -21,6 +21,10 @@ pub struct Settings {
     pub overwrite: Overwrite,
     pub confirm_delete: bool,
     pub show_hidden: bool,
+    /// Look for updates at start and every 6 hours.
+    pub check_updates: bool,
+    /// The first-run setup was completed (or skipped).
+    pub setup_done: bool,
 }
 
 impl Default for Settings {
@@ -38,6 +42,8 @@ impl Default for Settings {
             overwrite: Overwrite::Ask,
             confirm_delete: true,
             show_hidden: true,
+            check_updates: true,
+            setup_done: false,
         }
     }
 }
@@ -74,6 +80,11 @@ fn write<T: Serialize>(name: &str, v: &T) {
 
 pub fn load() -> Settings {
     read("settings.json")
+}
+
+/// True before the very first start (no settings saved yet).
+pub fn fresh_install() -> bool {
+    !dir().join("settings.json").exists()
 }
 
 pub fn save(s: &Settings) {

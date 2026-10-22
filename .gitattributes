@@ -1,0 +1,6 @@
+# Windows scripts and installer sources keep Windows line endings.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.nsh text eol=crlf
+*.bmp binary
+*.ico binary

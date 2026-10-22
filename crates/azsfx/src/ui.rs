@@ -130,7 +130,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 /// Shows the progress window until `shared.done` is set.
-pub fn progress(title: &str, text: &str, shared: Arc<Shared>) {
+pub fn progress(title: &str, text: &str, cancel_label: &str, shared: Arc<Shared>) {
     unsafe {
         *std::ptr::addr_of_mut!(SHARED) = Some(shared);
         let icc = INITCOMMONCONTROLSEX { dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_PROGRESS_CLASS };
@@ -171,7 +171,7 @@ pub fn progress(title: &str, text: &str, shared: Arc<Shared>) {
         BAR = CreateWindowExW(0, pc.as_ptr(), std::ptr::null(), WS_CHILD | WS_VISIBLE, 16, 40, w - 48, 18, hwnd, std::ptr::null_mut(), hinst, std::ptr::null());
         SendMessageW(BAR, PBM_SETRANGE32, 0, 1000);
         let bc = wide("BUTTON");
-        let cancel = wide("Cancelar");
+        let cancel = wide(cancel_label);
         let btn =
             CreateWindowExW(0, bc.as_ptr(), cancel.as_ptr(), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32, w - 128, 70, 96, 26, hwnd, ID_CANCEL as _, hinst, std::ptr::null());
         for hw in [lbl, btn] {

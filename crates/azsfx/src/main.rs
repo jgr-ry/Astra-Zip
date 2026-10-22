@@ -5,6 +5,8 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod texts;
 #[cfg(windows)]
 mod ui;
 
@@ -15,30 +17,31 @@ fn main() {
     use azcore::{read::Overwrite, Archive, ExtractOptions, Progress};
 
     let title = "Astra Zip";
+    let t = texts::current();
     let exe = match std::env::current_exe() {
         Ok(p) => p,
-        Err(e) => return ui::info(title, &format!("No se encuentra el propio programa: {e}"), true),
+        Err(e) => return ui::info(title, &format!("{} {e}", t.no_exe), true),
     };
     let mut archive = match Archive::open_as(&exe, azcore::Format::Zip, None) {
         Ok(a) => a,
-        Err(e) => return ui::info(title, &format!("Este autoextraíble está dañado o incompleto.\n\n{e}"), true),
+        Err(e) => return ui::info(title, &format!("{}\n\n{e}", t.damaged), true),
     };
     if archive.entries().iter().any(|e| e.encrypted) {
-        return ui::info(title, "Este archivo tiene contraseña. Ábrelo con Astra Zip o 7-Zip.", true);
+        return ui::info(title, t.password, true);
     }
     let name = azcore::paths::archive_stem(&exe);
     let info = archive.info();
     let parent = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let default_dest = archive.smart_destination(&parent);
-    let question = format!(
-        "Extraer «{name}» ({} archivos, {}) en:\n\n{}\n\nSí: extraer ahí · No: elegir otra carpeta · Cancelar: salir",
-        info.files,
-        human(info.unpacked),
-        default_dest.display()
-    );
+    let question = t
+        .question
+        .replace("{name}", &name)
+        .replace("{files}", &info.files.to_string())
+        .replace("{size}", &human(info.unpacked))
+        .replace("{dest}", &default_dest.display().to_string());
     let dest = match ui::ask(title, &question) {
         ui::Choice::Here => default_dest,
-        ui::Choice::Choose => match ui::pick_folder("¿Dónde quieres extraer los archivos?") {
+        ui::Choice::Choose => match ui::pick_folder(t.pick) {
             Some(p) => archive.smart_destination(&p),
             None => return,
         },
@@ -72,20 +75,20 @@ fn main() {
             r
         })
     };
-    ui::progress(title, &format!("Extrayendo «{name}»…"), Arc::clone(&shared));
+    ui::progress(title, &t.extracting.replace("{name}", &name), t.cancel, Arc::clone(&shared));
     match worker.join() {
         Ok(Ok(report)) => {
-            let mut text = format!("Listo: {} archivos en\n{}", report.files, dest.display());
+            let mut text = t.done.replace("{files}", &report.files.to_string()).replace("{dest}", &dest.display().to_string());
             if !report.warnings.is_empty() {
-                text.push_str(&format!("\n\nAvisos:\n{}", report.warnings.join("\n")));
+                text.push_str(&format!("\n\n{}\n{}", t.warnings, report.warnings.join("\n")));
             }
-            if ui::yes_no(title, &format!("{text}\n\n¿Abrir la carpeta?")) {
+            if ui::yes_no(title, &format!("{text}\n\n{}", t.open_folder)) {
                 ui::open_folder(&dest);
             }
         }
         Ok(Err(azcore::Error::Cancelled)) => {}
-        Ok(Err(e)) => ui::info(title, &format!("No se pudo extraer.\n\n{e}"), true),
-        Err(_) => ui::info(title, "No se pudo extraer.", true),
+        Ok(Err(e)) => ui::info(title, &format!("{}\n\n{e}", t.failed), true),
+        Err(_) => ui::info(title, t.failed, true),
     }
 }
 
@@ -101,7 +104,7 @@ fn human(n: u64) -> String {
     if i == 0 {
         format!("{n} B")
     } else {
-        format!("{v:.1} {}", U[i]).replace('.', ",")
+        format!("{v:.1} {}", U[i])
     }
 }
 

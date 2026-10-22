@@ -48,7 +48,7 @@ pub fn status() -> ShellStatus {
 }
 
 #[cfg(not(windows))]
-pub fn set(_context_menu: bool, _associations: &[Format]) -> Result<ShellStatus, String> {
+pub fn set(_context_menu: bool, _associations: &[Format], _lang: &str) -> Result<ShellStatus, String> {
     Ok(status())
 }
 
@@ -65,6 +65,7 @@ mod win {
     use winreg::{enums::*, RegKey};
 
     use super::*;
+    use crate::i18n::Catalog;
 
     const CLASSES: &str = r"Software\Classes";
     const MENU: &str = "AstraZip";
@@ -101,7 +102,7 @@ mod win {
     }
 
     /// A cascading menu: parent key with MUIVerb + SubCommands, verbs under `shell`.
-    fn write_menu(root: &RegKey, parent: &str, verbs: &[(&str, &str, &str)]) -> std::io::Result<()> {
+    fn write_menu(root: &RegKey, parent: &str, verbs: &[(&str, String, &str)]) -> std::io::Result<()> {
         let exe = exe();
         let exe_s = exe.to_string_lossy();
         let (menu, _) = root.create_subkey(format!(r"{parent}\shell\{MENU}"))?;
@@ -111,7 +112,7 @@ mod win {
         menu.set_value("MultiSelectModel", &"Player")?;
         for (i, (key, label, flag)) in verbs.iter().enumerate() {
             let (v, _) = menu.create_subkey(format!(r"shell\{:02}{key}", i + 1))?;
-            v.set_value("MUIVerb", label)?;
+            v.set_value("MUIVerb", &label.as_str())?;
             v.set_value("MultiSelectModel", &"Player")?;
             let (cmd, _) = v.create_subkey("command")?;
             cmd.set_value("", &format!("\"{exe_s}\" {flag} \"%1\""))?;
@@ -119,16 +120,16 @@ mod win {
         Ok(())
     }
 
-    fn compress_verbs() -> Vec<(&'static str, &'static str, &'static str)> {
-        vec![("compress", "Comprimir…", "--compress"), ("quickzip", "Comprimir en ZIP aquí", "--compress-to")]
+    fn compress_verbs(c: &Catalog) -> Vec<(&'static str, String, &'static str)> {
+        vec![("compress", c.t("shell.compress", &[]), "--compress"), ("quickzip", c.t("shell.quickZip", &[]), "--compress-to")]
     }
 
-    fn archive_verbs() -> Vec<(&'static str, &'static str, &'static str)> {
+    fn archive_verbs(c: &Catalog) -> Vec<(&'static str, String, &'static str)> {
         vec![
-            ("open", "Abrir con Astra Zip", "--open"),
-            ("smart", "Extraer en carpeta", "--extract-smart"),
-            ("here", "Extraer aquí", "--extract-here"),
-            ("to", "Extraer en…", "--extract-to"),
+            ("open", c.t("shell.open", &[]), "--open"),
+            ("smart", c.t("shell.extractSmart", &[]), "--extract-smart"),
+            ("here", c.t("shell.extractHere", &[]), "--extract-here"),
+            ("to", c.t("shell.extractTo", &[]), "--extract-to"),
         ]
     }
 
@@ -147,7 +148,8 @@ mod win {
         ShellStatus { supported: true, context_menu, associations }
     }
 
-    pub fn set(context_menu: bool, associations: &[Format]) -> Result<ShellStatus, String> {
+    pub fn set(context_menu: bool, associations: &[Format], lang: &str) -> Result<ShellStatus, String> {
+        let cat = Catalog::new(crate::i18n::resolve(lang));
         // "TAR.GZ" and "GZ" share the .gz/.tgz extensions.
         let associations: Vec<Format> = associations
             .iter()
@@ -174,12 +176,12 @@ mod win {
             }
         }
         if context_menu {
-            write_menu(&c, "*", &compress_verbs()).map_err(|e| e.to_string())?;
-            write_menu(&c, "Directory", &compress_verbs()).map_err(|e| e.to_string())?;
+            write_menu(&c, "*", &compress_verbs(&cat)).map_err(|e| e.to_string())?;
+            write_menu(&c, "Directory", &compress_verbs(&cat)).map_err(|e| e.to_string())?;
             for f in REGISTERABLE {
                 for ext in extensions(f) {
-                    let mut verbs = archive_verbs();
-                    verbs.extend(compress_verbs().into_iter().take(1));
+                    let mut verbs = archive_verbs(&cat);
+                    verbs.extend(compress_verbs(&cat).into_iter().take(1));
                     write_menu(&c, &format!(r"SystemFileAssociations\.{ext}"), &verbs).map_err(|e| e.to_string())?;
                 }
             }
@@ -189,11 +191,11 @@ mod win {
         let any = !associations.is_empty();
         for f in REGISTERABLE {
             for ext in extensions(f) {
-                associate(&c, ext, associations.contains(&f), &exe_s).map_err(|e| e.to_string())?;
+                associate(&c, ext, associations.contains(&f), &exe_s, &cat).map_err(|e| e.to_string())?;
             }
         }
         for ext in extra_extensions(true) {
-            associate(&c, ext, any, &exe_s).map_err(|e| e.to_string())?;
+            associate(&c, ext, any, &exe_s, &cat).map_err(|e| e.to_string())?;
         }
         notify();
         Ok(status())
@@ -204,11 +206,12 @@ mod win {
     /// tick a format; the previous owner is remembered and given back when
     /// it is turned off. (A choice the user made in Windows' own "Open with
     /// → Always" still wins, as Windows intends.)
-    fn associate(c: &RegKey, ext: &str, on: bool, exe_s: &str) -> std::io::Result<()> {
+    fn associate(c: &RegKey, ext: &str, on: bool, exe_s: &str, cat: &Catalog) -> std::io::Result<()> {
         let progid = format!("AstraZip.{ext}");
         if on {
             let (p, _) = c.create_subkey(&progid)?;
-            p.set_value("", &format!("Archivo {}", ext.to_uppercase()))?;
+            let type_name = if ext == "001" { cat.t("shell.volume", &[]) } else { cat.t("shell.fileType", &[("ext", &ext.to_uppercase())]) };
+            p.set_value("", &type_name)?;
             let (icon, _) = p.create_subkey("DefaultIcon")?;
             icon.set_value("", &icon_for(ext))?;
             let (cmd, _) = p.create_subkey(r"shell\open\command")?;
@@ -239,6 +242,6 @@ mod win {
     }
 
     pub fn unregister_all() {
-        let _ = set(false, &[]);
+        let _ = set(false, &[], "system");
     }
 }

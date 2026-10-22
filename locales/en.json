@@ -1,0 +1,25 @@
+{
+  "name": "English",
+  "shell": {
+    "menu": "Astra Zip",
+    "compress": "Compress…",
+    "quickZip": "Compress to ZIP here",
+    "open": "Open with Astra Zip",
+    "extractSmart": "Extract to folder",
+    "extractHere": "Extract here",
+    "extractTo": "Extract to…",
+    "fileType": "{ext} archive",
+    "volume": "Split archive piece"
+  },
+  "updates": {
+    "noticeTitle": "A new version is out",
+    "noticeText": "Astra Zip {version} is ready to install."
+  },
+  "whatsNew": {
+    "v0_1_0": [
+      "First version of Astra Zip: opens ZIP, 7Z, RAR, TAR and more, and creates ZIP, 7Z, TAR and self-extracting archives on every core.",
+      "Edit, test, repair, convert and search inside your archives.",
+      "Its own icon for each format, an Explorer menu and seven languages."
+    ]
+  }
+}

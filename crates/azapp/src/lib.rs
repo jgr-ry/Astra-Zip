@@ -2,11 +2,13 @@
 //! The full contract with the UI is in docs/API.md.
 
 mod extras;
+mod i18n;
 mod jobs;
 mod preview;
 mod settings;
 mod shell;
 mod startup;
+mod updates;
 
 use std::{
     collections::HashMap,
@@ -49,6 +51,8 @@ pub struct AppState {
     pending: Mutex<Option<StartupRequest>>,
     settings: Mutex<Settings>,
     mica: Mutex<bool>,
+    /// The version whose "what's new" hasn't been seen yet.
+    whats_new: Mutex<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -396,9 +400,34 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 
 #[tauri::command(rename_all = "camelCase")]
 fn set_settings(state: State<'_, AppState>, settings: Settings) -> Settings {
+    let old_lang = state.settings.lock().language.clone();
     settings::save(&settings);
     *state.settings.lock() = settings.clone();
+    // The Explorer menu speaks the app's language: rewrite it when that changes.
+    if i18n::resolve(&old_lang) != i18n::resolve(&settings.language) {
+        let st = shell::status();
+        if st.supported && (st.context_menu || !st.associations.is_empty()) {
+            let _ = shell::set(st.context_menu, &st.associations, &settings.language);
+        }
+    }
     settings
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LanguageInfo {
+    /// What is used now (the setting, or the system's when "system").
+    current: &'static str,
+    system: &'static str,
+    available: Vec<(String, String)>,
+}
+
+/// The languages Astra Zip speaks, with their own names.
+#[tauri::command(rename_all = "camelCase")]
+fn languages(state: State<'_, AppState>) -> LanguageInfo {
+    let current = i18n::resolve(&state.settings.lock().language);
+    let available = i18n::LANGUAGES.iter().map(|c| (c.to_string(), i18n::Catalog::new(c).t("name", &[]))).collect();
+    LanguageInfo { current, system: i18n::system(), available }
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -434,8 +463,9 @@ fn shell_integration() -> shell::ShellStatus {
 }
 
 #[tauri::command(rename_all = "camelCase")]
-fn set_shell_integration(context_menu: bool, associations: Vec<Format>) -> Result<shell::ShellStatus, String> {
-    shell::set(context_menu, &associations)
+fn set_shell_integration(state: State<'_, AppState>, context_menu: bool, associations: Vec<Format>) -> Result<shell::ShellStatus, String> {
+    let lang = state.settings.lock().language.clone();
+    shell::set(context_menu, &associations, &lang)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -540,7 +570,8 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     // Installer hooks
     if args.iter().any(|a| a == "--register") {
-        let _ = shell::set(true, &shell::REGISTERABLE);
+        let lang = settings::load().language;
+        let _ = shell::set(true, &shell::REGISTERABLE, &lang);
         return;
     }
     if args.iter().any(|a| a == "--unregister") {
@@ -548,12 +579,15 @@ pub fn run() {
         return;
     }
     let startup = startup::parse(&args, std::env::current_dir().ok().as_deref());
+    let fresh = settings::fresh_install();
+    let whats_new = updates::init_whats_new(fresh);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(on_second_instance))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             archives: Mutex::new(HashMap::new()),
             next_archive: AtomicU32::new(0),
@@ -562,6 +596,7 @@ pub fn run() {
             pending: Mutex::new(None),
             settings: Mutex::new(settings::load()),
             mica: Mutex::new(false),
+            whats_new: Mutex::new(whats_new),
         })
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -578,6 +613,7 @@ pub fn run() {
                 }
                 let _ = window.show();
             }
+            updates::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -637,6 +673,12 @@ pub fn run() {
             saved_passwords,
             set_saved_passwords,
             try_saved_passwords,
+            languages,
+            updates::update_info,
+            updates::update_check,
+            updates::update_install,
+            updates::whats_new,
+            updates::whats_new_seen,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Astra Zip");

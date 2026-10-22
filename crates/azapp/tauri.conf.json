@@ -128,14 +128,39 @@
       }
     ],
     "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "installMode": "currentUser",
         "languages": [
           "Spanish",
-          "English"
+          "English",
+          "Catalan",
+          "French",
+          "German",
+          "Italian",
+          "Portuguese"
         ],
+        "customLanguageFiles": {
+          "Catalan": "bundle/nsis/Catalan.nsh"
+        },
         "displayLanguageSelector": true,
-        "installerHooks": "windows/hooks.nsh"
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "bundle/nsis/header.bmp",
+        "sidebarImage": "bundle/nsis/sidebar.bmp",
+        "installerHooks": "bundle/nsis/hooks.nsh",
+        "startMenuFolder": "Astra Zip"
+      }
+    },
+    "licenseFile": "bundle/LICENSE.txt"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

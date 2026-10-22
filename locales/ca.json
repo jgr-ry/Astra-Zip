@@ -1,0 +1,25 @@
+{
+  "name": "Català",
+  "shell": {
+    "menu": "Astra Zip",
+    "compress": "Comprimir…",
+    "quickZip": "Comprimir en ZIP aquí",
+    "open": "Obrir amb Astra Zip",
+    "extractSmart": "Extreure en una carpeta",
+    "extractHere": "Extreure aquí",
+    "extractTo": "Extreure a…",
+    "fileType": "Arxiu {ext}",
+    "volume": "Part d'arxiu dividit"
+  },
+  "updates": {
+    "noticeTitle": "Hi ha una versió nova",
+    "noticeText": "Astra Zip {version} està a punt per instal·lar."
+  },
+  "whatsNew": {
+    "v0_1_0": [
+      "Primera versió d'Astra Zip: obre ZIP, 7Z, RAR, TAR i més, i crea ZIP, 7Z, TAR i autoextraïbles fent servir tots els nuclis.",
+      "Edita, prova, repara, converteix i cerca dins dels teus arxius.",
+      "Icones pròpies per a cada format, menú de l'Explorador i set idiomes."
+    ]
+  }
+}

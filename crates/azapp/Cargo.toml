@@ -26,6 +26,11 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 # Dragging files out of an archive into Explorer.
 tauri-plugin-drag = "2"
+# Updates: signed packages from the public updates repository, through the
+# system's TLS (schannel on Windows).
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
+tokio = { version = "1", features = ["sync", "time"] }
+sys-locale = "0.3"
 parking_lot = "0.12"
 dirs = "6"
 base64 = "0.22"
