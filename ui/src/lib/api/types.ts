@@ -148,7 +148,9 @@ export interface Preview {
 }
 
 export type Theme = 'system' | 'light' | 'dark';
-export type Language = 'system' | 'es' | 'en';
+export const LANGUAGE_CODES = ['es', 'en', 'ca', 'fr', 'de', 'it', 'pt'] as const;
+export type LanguageCode = (typeof LANGUAGE_CODES)[number];
+export type Language = 'system' | LanguageCode;
 export type Accent = 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'graphite';
 
 export interface Settings {
@@ -164,6 +166,50 @@ export interface Settings {
   overwrite: Overwrite;
   confirmDelete: boolean;
   showHidden: boolean;
+  /** background update checks (start + every 6 h) */
+  checkUpdates: boolean;
+  /** first-run setup finished */
+  setupDone: boolean;
+}
+
+export interface Languages {
+  current: string;
+  /** resolved system language (one of the available codes) */
+  system: string;
+  /** [code, nativeName] */
+  available: [string, string][];
+}
+
+export interface UpdateInfo {
+  current: string;
+  /** false until the signing key exists in this build */
+  configured: boolean;
+  host: string | null;
+  /** false off Windows (package manager updates it) */
+  supported: boolean;
+}
+
+export interface UpdateManifest {
+  version: string;
+  notes: string | null;
+  date: string | null;
+}
+
+export type UpdateCheckError = 'network' | 'server' | 'noBuild' | 'notConfigured' | 'unsupported' | 'busy';
+export type UpdateInstallError = 'signature' | 'network' | 'install' | 'noUpdate' | 'busy';
+
+export type UpdateProgress = { kind: 'downloading'; done: number; total: number | null } | { kind: 'installing' };
+
+export interface UpdateAvailableEvent {
+  version: string;
+  notes: string | null;
+  title: string;
+  text: string;
+}
+
+export interface WhatsNew {
+  version: string;
+  items: string[];
 }
 
 export type StartupAction =
@@ -326,6 +372,8 @@ export interface EventMap {
   'app://drop': { paths: string[] };
   'app://drag-enter': { paths: string[] };
   'app://drag-leave': Record<string, never>;
+  'app://update-progress': UpdateProgress;
+  'app://update-available': UpdateAvailableEvent;
 }
 export type EventName = keyof EventMap;
 export type Unlisten = () => void;
@@ -389,6 +437,14 @@ export interface Backend {
   setShellIntegration(contextMenu: boolean, associations: Format[]): Promise<ShellIntegration>;
   systemInfo(): Promise<SystemInfo>;
   pathInfo(paths: string[]): Promise<PathInfo[]>;
+  languages(): Promise<Languages>;
+  updateInfo(): Promise<UpdateInfo>;
+  /** null = up to date; rejects with an UpdateCheckError string */
+  updateCheck(): Promise<UpdateManifest | null>;
+  /** downloads, verifies, installs and restarts (never resolves on success); rejects with an UpdateInstallError string */
+  updateInstall(): Promise<void>;
+  whatsNew(): Promise<WhatsNew | null>;
+  whatsNewSeen(): Promise<void>;
 
   listen<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void): Promise<Unlisten>;
 

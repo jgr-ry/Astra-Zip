@@ -21,6 +21,7 @@ import type {
   ScanReport,
 } from './types';
 import * as D from './mockdata';
+import { LANGUAGE_NAMES, UPDATE_NOTICE, WHATS_NEW_010 } from './mockupdates';
 import { hostBasename, hostDirname, hostJoin, normalizePath, stripArchiveExt } from '../util/tree';
 import { FORMAT_EXT, isIncompressible } from '../util/filetypes';
 
@@ -39,6 +40,8 @@ const DEFAULT_SETTINGS: Settings = {
   overwrite: 'ask',
   confirmDelete: true,
   showHidden: false,
+  checkUpdates: true,
+  setupDone: true,
 };
 
 const SETTINGS_KEY = 'astra-zip.mock.settings';
@@ -89,6 +92,14 @@ export function createMockBackend(): Backend {
     return { action: 'none', paths: [], standalone: false };
   })();
   let startupConsumed = false;
+
+  // demo knobs for the update flow: #demo=updates-* / &update=uptodate|error|notconfigured|unsupported
+  const demoName = hashDemo.get('demo') ?? '';
+  const updateMode =
+    hashDemo.get('update') ??
+    (demoName === 'updates-uptodate' ? 'uptodate' : demoName === 'updates-error' ? 'error' : demoName === 'updates-notconfigured' ? 'notconfigured' : 'available');
+  let installing = false;
+  let whatsNewShown = demoName !== 'whatsnew';
 
   let settings: Settings = (() => {
     try {
@@ -257,6 +268,14 @@ export function createMockBackend(): Backend {
 
   const isWin = true;
   void isWin;
+
+  if (demoName === 'update-banner') {
+    setTimeout(() => {
+      const lang = settings.language === 'system' ? 'es' : settings.language;
+      const n = UPDATE_NOTICE[lang] ?? UPDATE_NOTICE.es;
+      emit('app://update-available', { version: '0.2.0', notes: null, title: n.title, text: n.text.replace('{version}', '0.2.0') });
+    }, 700);
+  }
 
   const backend: Backend = {
     isMock: true,
@@ -639,6 +658,60 @@ export function createMockBackend(): Backend {
         const isDir = !/\.[a-z0-9]{1,5}$/i.test(name);
         return { path: p, name, isDir, size: isDir ? 186_440_221 : 2_402_118 + name.length * 1000, isArchive };
       });
+    },
+
+    async languages() {
+      const sys = (typeof navigator !== 'undefined' ? navigator.language : 'es').toLowerCase();
+      const base = sys.slice(0, 2);
+      const codes = LANGUAGE_NAMES.map(([c]) => c);
+      const system = codes.includes(base) ? base : base === 'gl' || base === 'eu' ? 'es' : 'en';
+      return { current: settings.language === 'system' ? system : settings.language, system, available: LANGUAGE_NAMES.map(([c, n]) => [c, n] as [string, string]) };
+    },
+    async updateInfo() {
+      return {
+        current: '0.1.0',
+        configured: updateMode !== 'notconfigured',
+        host: 'raw.githubusercontent.com',
+        supported: updateMode !== 'unsupported',
+      };
+    },
+    async updateCheck() {
+      await delay(900);
+      if (updateMode === 'notconfigured') throw 'notConfigured';
+      if (updateMode === 'unsupported') throw 'unsupported';
+      if (updateMode === 'error') throw 'network';
+      if (updateMode === 'uptodate') return null;
+      return {
+        version: '0.2.0',
+        date: '2026-10-29',
+        notes:
+          '- Vista previa de PDF y vídeos en Vista rápida\n- Extracción de RAR hasta un 30 % más rápida\n- Nuevo idioma: euskera\n- Corrige el orden de los nombres con números',
+      };
+    },
+    async updateInstall() {
+      if (installing) throw 'busy';
+      installing = true;
+      const total = 14_682_112;
+      let done = 0;
+      const stopAt = demoName === 'updates-downloading' ? 0.58 : 1;
+      while (done < total * stopAt) {
+        await delay(90);
+        done = Math.min(total, done + 520_000 + Math.round(Math.random() * 180_000));
+        emit('app://update-progress', { kind: 'downloading', done: Math.min(done, total), total });
+      }
+      if (stopAt < 1) return new Promise<void>(() => {});
+      await delay(200);
+      emit('app://update-progress', { kind: 'installing' });
+      // a real install restarts the app and never returns
+      return new Promise<void>(() => {});
+    },
+    async whatsNew() {
+      if (whatsNewShown) return null;
+      const lang = settings.language === 'system' ? (await this.languages()).system : settings.language;
+      return { version: '0.1.0', items: WHATS_NEW_010[lang] ?? WHATS_NEW_010.en };
+    },
+    async whatsNewSeen() {
+      whatsNewShown = true;
     },
 
     async listen(event, handler) {

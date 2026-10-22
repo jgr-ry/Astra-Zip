@@ -98,13 +98,30 @@ async fn check(app: &AppHandle) -> Result<Option<Available>, String> {
     let updater =
         app.updater_builder().pubkey(server.pubkey).endpoints(vec![endpoint]).and_then(|b| b.timeout(Duration::from_secs(30)).build()).map_err(|_| "notConfigured".to_string())?;
     let found = updater.check().await.map_err(|e| check_error(&e).to_string())?;
+    let lang = crate::i18n::resolve(&app.state::<AppState>().settings.lock().language);
     let available = found.as_ref().map(|u| Available {
         version: u.version.clone(),
-        notes: u.body.clone().filter(|b| !b.trim().is_empty()),
+        notes: u.body.as_deref().and_then(|b| localized_notes(b, lang)),
         date: u.raw_json.get("pub_date").and_then(|d| d.as_str()).map(str::to_string),
     });
     *FOUND.lock() = found;
     Ok(available)
+}
+
+/// Release notes are published as JSON with every language
+/// (`{"es": ["…"], "en": ["…"]}`): this picks the app's, else English, else
+/// Spanish, as one line per item. Plain text is shown as it is.
+fn localized_notes(body: &str, lang: &str) -> Option<String> {
+    let body = body.trim();
+    if body.is_empty() {
+        return None;
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Some(body.to_string());
+    };
+    let pick = [lang, "en", "es"].iter().find_map(|l| map.get(*l)).and_then(|v| v.as_array()).cloned()?;
+    let lines: Vec<String> = pick.iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// No connection, or an answer that isn't a release for this PC.
@@ -290,6 +307,15 @@ pub fn whats_new_seen(state: tauri::State<'_, AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_follow_the_language() {
+        let body = r#"{"es":["Uno","Dos"],"de":["Eins"]}"#;
+        assert_eq!(localized_notes(body, "de").as_deref(), Some("Eins"));
+        assert_eq!(localized_notes(body, "fr").as_deref(), Some("Uno\nDos"));
+        assert_eq!(localized_notes("Texto", "de").as_deref(), Some("Texto"));
+        assert_eq!(localized_notes("  ", "de"), None);
+    }
 
     #[test]
     fn hosts() {

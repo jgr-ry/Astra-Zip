@@ -1,5 +1,5 @@
-import { api, type Settings, type SystemInfo, type ShellIntegration } from '../api';
-import { i18n } from '../i18n/index.svelte';
+import { api, type Settings, type SystemInfo, type ShellIntegration, type Languages } from '../api';
+import { i18n, resolveLocale, NATIVE_NAMES, LOCALES } from '../i18n/index.svelte';
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS: Settings = {
   overwrite: 'ask',
   confirmDelete: true,
   showHidden: false,
+  checkUpdates: true,
+  setupDone: false,
 };
 
 const media = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -33,6 +35,7 @@ class SettingsStore {
   shell = $state<ShellIntegration>({ supported: false, contextMenu: false, associations: [] });
   systemDark = $state(media?.matches ?? false);
   loaded = $state(false);
+  languages = $state<Languages>({ current: 'es', system: 'es', available: LOCALES.map((c) => [c, NATIVE_NAMES[c]] as [string, string]) });
   /** Theme forced by a demo URL (screenshots); not persisted. */
   forcedTheme = $state<'light' | 'dark' | null>(null);
 
@@ -46,11 +49,16 @@ class SettingsStore {
       this.systemDark = e.matches;
       this.apply();
     });
-    const [s, sys, shell] = await Promise.all([
+    const [s, sys, shell, langs] = await Promise.all([
       api.getSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
       api.systemInfo().catch(() => this.sys),
       api.shellIntegration().catch(() => this.shell),
+      api.languages().catch(() => null),
     ]);
+    if (langs) {
+      this.languages = langs;
+      i18n.system = resolveLocale(langs.system);
+    }
     this.value = { ...DEFAULT_SETTINGS, ...s };
     this.sys = sys;
     this.shell = shell;

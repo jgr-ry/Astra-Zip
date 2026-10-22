@@ -23,6 +23,9 @@
   import { settings } from './lib/stores/settings.svelte';
   import { recents } from './lib/stores/recents.svelte';
   import { passwords } from './lib/stores/passwords.svelte';
+  import { updates } from './lib/stores/updates.svelte';
+  import Setup from './lib/components/setup/Setup.svelte';
+  import WhatsNewSheet from './lib/components/sheets/WhatsNewSheet.svelte';
   import ScanSheet from './lib/components/sheets/ScanSheet.svelte';
   import BatchSheet from './lib/components/sheets/BatchSheet.svelte';
   import BatchResultSheet from './lib/components/sheets/BatchResultSheet.svelte';
@@ -45,8 +48,15 @@
       offs.push(await api.listen('app://drag-leave', () => (ui.dragging = false)));
       void recents.refresh();
       void passwords.load();
+      await updates.start();
       ready = true;
       const req = await api.startupRequest().catch(() => null);
+      const standalone = !!req?.standalone;
+      if (!standalone && !settings.value.setupDone) ui.setup = true;
+      else if (!standalone) {
+        const wn = await api.whatsNew().catch(() => null);
+        if (wn && wn.items.length) ui.whatsNew = wn;
+      }
       if (req) await handleStartup(req);
       if (api.isMock) {
         document.documentElement.dataset.wallpaper = 'true';
@@ -164,6 +174,12 @@
   {#key conflictJob.id}
     <ConflictDialog job={conflictJob} />
   {/key}
+{/if}
+{#if ui.setup && ui.view !== 'standalone'}
+  <Setup />
+{/if}
+{#if ui.whatsNew && !ui.setup}
+  <WhatsNewSheet />
 {/if}
 {#if ui.passwordDialog}
   <PasswordDialog />

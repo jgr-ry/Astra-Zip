@@ -47,6 +47,8 @@ La app tiene su propio logo. Cada formato tiene también su propio icono en el E
 | "Marca de la web" en lo extraído (SmartScreen) | ✓ | ✓ |
 | Aspecto | Temas | Estilo Apple, claro/oscuro, Mica y color de acento |
 | Herramienta de terminal | `rar`/`unrar` | `az` |
+| Idiomas | Muchos (versiones separadas) | 7 en la misma app, cambiables al momento |
+| Actualizaciones | Aviso de versión nueva | Se descarga, se verifica la firma y se instala sola |
 | Gratis, sin avisos de licencia | Prueba de 40 días | ✓ |
 
 Lo único de WinRAR que no tiene es lo propio del formato RAR, crear RAR y su registro de recuperación, porque su licencia no permite escribirlo. Astra Zip sí extrae cualquier RAR, usando el código oficial de RARLAB.
@@ -64,7 +66,9 @@ Lo único de WinRAR que no tiene es lo propio del formato RAR, crear RAR y su re
 | **Seguridad** | Análisis con Microsoft Defender. Contraseñas guardadas en el Administrador de credenciales. |
 | **Vista rápida** | Con la barra espaciadora ves textos, código, imágenes o el volcado hexadecimal sin extraer nada. |
 | **Herramientas** | Checksums (CRC32, SHA-256, BLAKE3), dividir y unir, exportar la lista del archivo (TXT, CSV o HTML) y benchmark. |
-| **Windows** | Menú contextual (Comprimir…, Comprimir en ZIP aquí, Extraer aquí, Extraer en carpeta, Extraer en…), iconos propios por formato, "Abrir con", efecto Mica, claro/oscuro y color de acento. En español e inglés. |
+| **Windows** | Menú contextual (Comprimir…, Comprimir en ZIP aquí, Extraer aquí, Extraer en carpeta, Extraer en…), iconos propios por formato, "Abrir con", efecto Mica, claro/oscuro y color de acento. |
+| **Idiomas** | Español, English, Català, Français, Deutsch, Italiano y Português. Se cambia al momento y en "Automático" sigue el idioma de Windows. El menú del Explorador, los tipos de archivo, el autoextraíble y el instalador hablan el mismo idioma. |
+| **Actualizaciones** | Como Astra: busca versiones nuevas al arrancar y cada 6 horas, avisa, las descarga, comprueba la firma de JoseGR y se instala sola. Nunca instala nada sin esa firma. Tras actualizar enseña las novedades. |
 | **Terminal** | `az a`, `az x`, `az l`, `az t`, `az repair`, `az convert`, `az hash`, `az split`, `az join`, `az bench` (`--json` para scripts). |
 
 ### Por qué es más rápido
@@ -101,7 +105,17 @@ Revisado por un auditor independiente. Cada fallo que encontró tiene ya su prue
 
 ### Instalar
 
-Descarga `Astra Zip_x.y.z_x64-setup.exe` de *Actions › CI › artifacts* (o de *Releases*) y ejecútalo. Se instala solo para tu usuario, sin administrador. Al instalar se añaden el menú contextual, los iconos y la asociación de formatos; todo se puede cambiar en *Ajustes › Integración con Windows*. Si una extensión ya la abría otro programa, Astra Zip se lo devuelve cuando la desactivas. Lo que elijas en "Abrir con → Usar siempre" de Windows sigue mandando.
+Descarga `Astra Zip_x.y.z_x64-setup.exe` y ábrelo. Las versiones firmadas se publican en `jgr-ry/Astra-Zip-Updates`; las de prueba, en *Actions › CI › artifacts*.
+
+- **Instalador:** está en 7 idiomas con selector y muestra la licencia. No pide administrador (se instala para tu usuario) e instala WebView2 si falta. Crea la entrada en el menú Inicio, y al terminar puede abrir Astra Zip.
+- **Integración con Windows:** al instalar se añaden el menú contextual, los iconos de cada formato y la asociación de archivos.
+- **Desinstalar:** se quita todo, y puedes borrar también tus ajustes.
+- **Primera vez:** una configuración corta para elegir idioma, aspecto, integración con Windows y actualizaciones. Todo se puede cambiar después en *Ajustes*.
+- **Otros programas:** si una extensión ya la abría otro programa, Astra Zip se la devuelve cuando la desactivas. Lo que elijas en "Abrir con → Usar siempre" de Windows sigue mandando.
+
+### Publicar una versión
+
+Se hace desde el PC de JoseGR con `tools\release\publish.cmd`, con la clave de firma que solo está en ese PC. Los pasos están en [tools/release/README.md](tools/release/README.md).
 
 ### Compilar
 
@@ -123,7 +137,9 @@ crates/azcore   el motor: formatos, escritor ZIP propio, reparar, editar, conver
 crates/azcli    `az`, la herramienta de terminal
 crates/azsfx    el programa autoextraíble que va dentro de cada .exe
 crates/azapp    la app de escritorio (Tauri 2): comandos, trabajos, integración con Windows
-ui/             la interfaz (Svelte 5 + TypeScript)
+ui/             la interfaz (Svelte 5 + TypeScript), en 7 idiomas
+locales/        textos del menú del Explorador, avisos y novedades (7 idiomas)
+tools/release/  crear la clave de firma y publicar versiones
 assets/         iconos de cada formato (SVG)
 docs/API.md     el contrato entre la interfaz y el motor
 ```

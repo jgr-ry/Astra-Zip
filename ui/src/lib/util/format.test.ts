@@ -97,3 +97,17 @@ describe('formatCrc', () => {
     expect(formatCrc(null)).toBe('—');
   });
 });
+
+import { shortDate } from './format';
+describe('shortDate in every locale', () => {
+  const d = new Date(2026, 9, 13, 14, 32);
+  it('is compact and keeps the year', () => {
+    expect(shortDate(d, 'es')).toBe('13 oct 2026');
+    expect(shortDate(d, 'ca')).toBe('13 oct 2026');
+    expect(shortDate(d, 'fr')).toBe('13 oct 2026');
+    expect(shortDate(d, 'it')).toBe('13 ott 2026');
+    expect(shortDate(d, 'pt')).toBe('13 out 2026');
+    expect(shortDate(d, 'de')).toBe('13. Okt. 2026');
+    expect(shortDate(d, 'en')).toBe('Oct 13, 2026');
+  });
+});

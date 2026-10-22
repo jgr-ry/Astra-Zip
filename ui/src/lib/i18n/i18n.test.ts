@@ -1,7 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import es from './es';
 import en from './en';
+import ca from './ca';
+import fr from './fr';
+import de from './de';
+import itPack from './it';
+import pt from './pt';
 import { leafKeys, lookup, placeholders, translate } from './translate';
+
+const others = { en, ca, fr, de, it: itPack, pt };
+
+describe('all seven packs', () => {
+  for (const [code, pack] of Object.entries(others)) {
+    it(`${code} has exactly the keys of es`, () => {
+      const a = leafKeys(es);
+      const b = leafKeys(pack);
+      expect(b.filter((k) => !a.includes(k))).toEqual([]);
+      expect(a.filter((k) => !b.includes(k))).toEqual([]);
+    });
+    it(`${code} uses the same placeholders as es`, () => {
+      const bad = leafKeys(es).filter((k) => placeholders(lookup(es, k)!).join() !== placeholders(lookup(pack, k)!).join());
+      expect(bad).toEqual([]);
+    });
+    it(`${code} has no empty strings and plural shapes match`, () => {
+      const bad = leafKeys(es).filter((k) => {
+        const v = lookup(pack, k)!;
+        const ref = lookup(es, k)!;
+        if (typeof ref === 'string') return typeof v !== 'string' || (v === '' && ref !== '');
+        return typeof v === 'string' || !v.one || !v.other;
+      });
+      expect(bad).toEqual([]);
+    });
+  }
+  it('translations are actually translated (most strings differ from Spanish)', () => {
+    for (const [code, pack] of Object.entries({ ca, fr, de, it: itPack, pt })) {
+      const keys = leafKeys(es);
+      const same = keys.filter((k) => JSON.stringify(lookup(es, k)) === JSON.stringify(lookup(pack, k)));
+      expect(same.length / keys.length, code).toBeLessThan(0.3);
+    }
+  });
+});
 
 describe('i18n packs', () => {
   it('es and en have exactly the same keys', () => {
@@ -43,5 +81,19 @@ describe('translate', () => {
   });
   it('leaves unknown placeholders untouched', () => {
     expect(translate(es, es, 'progress.filesOf', { done: 1 })).toBe('1 de {total}');
+  });
+});
+
+import { resolveLocale } from './index.svelte';
+describe('resolveLocale', () => {
+  it('maps system tags to supported locales', () => {
+    expect(resolveLocale('ca-ES')).toBe('ca');
+    expect(resolveLocale('es-MX')).toBe('es');
+    expect(resolveLocale('gl-ES')).toBe('es');
+    expect(resolveLocale('eu')).toBe('es');
+    expect(resolveLocale('de-AT')).toBe('de');
+    expect(resolveLocale('pt-BR')).toBe('pt');
+    expect(resolveLocale('ja-JP')).toBe('en');
+    expect(resolveLocale('')).toBe('en');
   });
 });

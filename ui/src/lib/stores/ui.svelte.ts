@@ -2,7 +2,7 @@
 import type { PathInfo, Format, BatchItem, ScanReport } from '../api';
 
 export type ToolId = 'find' | 'repair' | 'convert' | 'test' | 'checksums' | 'split' | 'benchmark';
-export type SettingsPane = 'general' | 'compression' | 'extraction' | 'passwords' | 'integration' | 'advanced' | 'about';
+export type SettingsPane = 'general' | 'compression' | 'extraction' | 'passwords' | 'integration' | 'updates' | 'advanced' | 'about';
 export type View = 'home' | 'browser' | 'tool' | 'settings' | 'standalone';
 
 export interface ExtractSheetState {
@@ -67,6 +67,10 @@ class UiStore {
   sidebar = $state(true);
   /** OS drag over the window (files) */
   dragging = $state(false);
+  /** first-run setup overlay */
+  setup = $state(false);
+  /** what's new sheet content */
+  whatsNew = $state<{ version: string; items: string[] } | null>(null);
   /** a demo state requested through the URL (mock only) */
   demo = $state<string | null>(null);
 
@@ -114,7 +118,7 @@ class UiStore {
 
   /** Is any modal surface open (keyboard shortcuts of the browser are suspended)? */
   get modal() {
-    return !!(this.sheet || this.confirmDialog || this.passwordDialog || this.quickLook);
+    return !!(this.sheet || this.confirmDialog || this.passwordDialog || this.quickLook || this.setup || this.whatsNew);
   }
 }
 

@@ -106,7 +106,10 @@ $md = "# Astra Zip $version`n`n$day`n"
 foreach ($l in $langs) { $md += "`n## $($titles[$l])`n`n" + (($news[$l] | ForEach-Object { "- $_" }) -join "`n") + "`n" }
 [IO.File]::WriteAllText((Join-Path $dest 'NOTES.md'), $md, $utf8)
 
-$notes = "Novedades de Astra Zip $version`n`n" + (($news['es'] | ForEach-Object { "- $_" }) -join "`n")
+# Las notas van en los 7 idiomas, como JSON: cada Astra Zip enseña las del suyo.
+$byLang = [ordered]@{}
+foreach ($l in $langs) { $byLang[$l] = @($news[$l]) }
+$notes = $byLang | ConvertTo-Json -Depth 3 -Compress
 $url = "$raw/releases/$version/$([Uri]::EscapeDataString($setup.Name))"
 $entry = [ordered]@{ url = $url; signature = (Get-Content "$($setup.FullName).sig" -Raw).Trim() }
 $latest = [ordered]@{

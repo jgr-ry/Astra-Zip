@@ -1,8 +1,11 @@
 // Pure formatting helpers (no Svelte, no globals) — unit tested.
 
-export type Locale = 'es' | 'en';
+export type Locale = 'es' | 'en' | 'ca' | 'fr' | 'de' | 'it' | 'pt';
 
-const intlLocale = (l: Locale) => (l === 'es' ? 'es-ES' : 'en-US');
+const INTL: Record<Locale, string> = { es: 'es-ES', en: 'en-US', ca: 'ca-ES', fr: 'fr-FR', de: 'de-DE', it: 'it-IT', pt: 'pt-PT' };
+export const intlLocale = (l: Locale) => INTL[l] ?? 'en-US';
+/** Locales that write decimals with a comma (CSV then uses ';'). */
+export const decimalComma = (l: Locale) => l !== 'en';
 
 const nfCache = new Map<string, Intl.NumberFormat>();
 function nf(locale: Locale, opts: Intl.NumberFormatOptions): Intl.NumberFormat {
@@ -104,10 +107,19 @@ export function formatDate(
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   if (sameDay(d, y)) return `${labels.yesterday}, ${time}`;
-  const date = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'short', year: 'numeric' })
+  return `${shortDate(d, locale)}, ${time}`;
+}
+
+/** Compact "13 oct 2026" (Romance languages), "13. Okt. 2026" (de), "Oct 13, 2026" (en). */
+export function shortDate(d: Date, locale: Locale): string {
+  if (locale === 'en' || locale === 'de')
+    return new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+  const month = new Intl.DateTimeFormat(intlLocale(locale), { month: 'short' })
     .format(d)
-    .replace(/\./g, '');
-  return `${date}, ${time}`;
+    .replace(/^(de |d[’'])/i, '')
+    .replace(/\./g, '')
+    .toLowerCase();
+  return `${d.getDate()} ${month} ${d.getFullYear()}`;
 }
 
 export function formatDateLong(unixSec: number | null | undefined, locale: Locale): string {

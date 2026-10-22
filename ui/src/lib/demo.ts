@@ -5,6 +5,7 @@ import { archive } from './stores/archive.svelte';
 import { ui } from './stores/ui.svelte';
 import { settings } from './stores/settings.svelte';
 import { jobs } from './stores/jobs.svelte';
+import { updates } from './stores/updates.svelte';
 import { extract, openArchive, startCompress, handleStartup, scanCurrent, openNested, offerBatch, extractBatch, exportList } from './stores/actions';
 import { moreMenu } from './components/browser/browserActions';
 
@@ -47,6 +48,20 @@ export const DEMO_STATES = [
   'export',
   'export-menu',
   'recents-select',
+  'setup',
+  'setup-look',
+  'setup-integration',
+  'setup-updates',
+  'setup-done',
+  'updates-available',
+  'updates-downloading',
+  'updates-uptodate',
+  'updates-error',
+  'updates-notconfigured',
+  'whatsnew',
+  'update-banner',
+  'settings-language',
+  'settings-updates',
 ] as const;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -60,8 +75,8 @@ export async function runDemo(hash: string) {
     settings.apply();
   }
   const lang = params.get('lang');
-  if (lang === 'en' || lang === 'es') {
-    settings.value = { ...settings.value, language: lang };
+  if (lang && ['es', 'en', 'ca', 'fr', 'de', 'it', 'pt'].includes(lang)) {
+    settings.value = { ...settings.value, language: lang as typeof settings.value.language };
     settings.apply();
   }
   const accent = params.get('accent');
@@ -293,6 +308,36 @@ export async function runDemo(hash: string) {
       rows[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
       rows[2]?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
       rows[3]?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      return;
+    }
+    case 'setup':
+    case 'setup-look':
+    case 'setup-integration':
+    case 'setup-updates':
+    case 'setup-done':
+      ui.setup = true;
+      return;
+    case 'updates-available':
+    case 'updates-uptodate':
+    case 'updates-error':
+    case 'updates-notconfigured':
+    case 'settings-updates':
+      ui.showSettings('updates');
+      if (demo !== 'settings-updates' && demo !== 'updates-notconfigured') await updates.check();
+      return;
+    case 'updates-downloading':
+      ui.showSettings('updates');
+      await updates.check();
+      void updates.install();
+      return;
+    case 'whatsnew':
+    case 'update-banner':
+      return;
+    case 'settings-language': {
+      ui.showSettings('general');
+      await wait(120);
+      const btn = [...document.querySelectorAll<HTMLButtonElement>('button.select')][0];
+      btn?.click();
       return;
     }
     case 'standalone':

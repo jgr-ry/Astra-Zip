@@ -1,6 +1,6 @@
 // Builds the "Exportar lista" report (TXT / CSV / HTML) from archive entries. Pure, unit tested.
 import type { ArchiveInfo, Entry } from '../api/types';
-import { formatCrc, formatDateLong, formatPercent, formatSize, ratio, savings, type Locale } from './format';
+import { decimalComma, formatCrc, formatDateLong, formatPercent, formatSize, ratio, savings, type Locale } from './format';
 import { FORMAT_LABEL } from './filetypes';
 
 export type ReportFormat = 'txt' | 'csv' | 'html';
@@ -83,7 +83,7 @@ export function buildReport(fmt: ReportFormat, input: ReportInput): string {
 }
 
 function buildCsv({ entries, locale, labels }: ReportInput): string {
-  const sep = locale === 'es' ? ';' : ',';
+  const sep = decimalComma(locale) ? ';' : ',';
   const head = [labels.name, labels.path, labels.size, labels.packed, labels.ratio, labels.modified, labels.method, labels.crc, labels.encrypted];
   const rows = files(entries).map((e) => {
     const r = ratio(e.size, e.packed);
@@ -92,7 +92,7 @@ function buildCsv({ entries, locale, labels }: ReportInput): string {
       e.path,
       e.size,
       e.packed ?? '',
-      r === null ? '' : (Math.round(r * 1000) / 10).toString().replace('.', locale === 'es' ? ',' : '.'),
+      r === null ? '' : (Math.round(r * 1000) / 10).toString().replace('.', decimalComma(locale) ? ',' : '.'),
       isoDate(e.modified),
       e.method ?? '',
       e.crc32 === null ? '' : formatCrc(e.crc32),

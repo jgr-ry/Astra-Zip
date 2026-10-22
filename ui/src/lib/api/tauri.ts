@@ -82,6 +82,13 @@ export function createTauriBackend(): Backend {
       call('setShellIntegration', { contextMenu, associations }),
     systemInfo: () => call('systemInfo'),
     pathInfo: (paths) => call('pathInfo', { paths }),
+    languages: () => call('languages'),
+    // update commands reject with plain string codes: keep them as-is (not AzError)
+    updateInfo: () => invoke('update_info'),
+    updateCheck: () => invoke('update_check'),
+    updateInstall: () => invoke('update_install'),
+    whatsNew: () => call('whatsNew'),
+    whatsNewSeen: () => call('whatsNewSeen'),
 
     async listen<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void) {
       return tauriListen<EventMap[E]>(event, (e) => handler(e.payload));

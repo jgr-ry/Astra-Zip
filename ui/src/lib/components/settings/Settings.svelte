@@ -14,6 +14,9 @@
   import { FORMAT_LABEL, FORMAT_EXT } from '../../util/filetypes';
   import { passwords } from '../../stores/passwords.svelte';
   import FileIcon from '../../icons/FileIcon.svelte';
+  import UpdatesPane from './UpdatesPane.svelte';
+  import { updates } from '../../stores/updates.svelte';
+  import { i18n, NATIVE_NAMES } from '../../i18n/index.svelte';
 
   interface PaneDef {
     id: SettingsPane;
@@ -29,6 +32,7 @@
       { id: 'extraction' as const, icon: 'extract' as const, tint: '#007aff', key: 'settings.extraction' as const },
       ...(passwords.supported ? [{ id: 'passwords' as const, icon: 'key' as const, tint: '#34c759', key: 'settings.passwords' as const }] : []),
       ...(settings.shell.supported ? [{ id: 'integration' as const, icon: 'windows' as const, tint: '#30b0c7', key: 'settings.integration' as const }] : []),
+      { id: 'updates' as const, icon: 'arrowDownCircle' as const, tint: '#ff2d55', key: 'settings.updatesPane' as const },
       { id: 'advanced' as const, icon: 'cpu' as const, tint: '#ff9500', key: 'settings.advanced' as const },
       { id: 'about' as const, icon: 'star' as const, tint: '#6f5cff', key: 'settings.about' as const },
     ],
@@ -164,16 +168,15 @@
                 </div>
               </div>
               <div class="row">
-                <span class="label">{t('settings.language')}</span>
+                <span class="label">{t('settings.language')}<small>{t('settings.languageHint')}</small></span>
                 <Select
                   label={t('settings.language')}
                   value={s.language}
-                  minWidth={170}
+                  minWidth={210}
                   onchange={(v) => set('language', v)}
                   options={[
-                    { value: 'system', label: t('settings.languageSystem') },
-                    { value: 'es', label: 'Español' },
-                    { value: 'en', label: 'English' },
+                    { value: 'system' as const, label: t('settings.languageAuto', { name: NATIVE_NAMES[i18n.system] }) },
+                    ...settings.languages.available.map(([code, name]) => ({ value: code as typeof s.language, label: name })),
                   ]}
                 />
               </div>
@@ -188,6 +191,11 @@
               <span class="label">{t('settings.confirmDelete')}</span>
               <Toggle checked={s.confirmDelete} label={t('settings.confirmDelete')} onchange={(v) => set('confirmDelete', v)} />
             </div>
+          </div>
+          <div class="rerun">
+            <button type="button" class="btn" onclick={() => (ui.setup = true)}>
+              <Icon name="star" size={13} stroke={1.6} />{t('setup.rerun')}
+            </button>
           </div>
         {:else if current.id === 'compression'}
           <div class="group">
@@ -324,6 +332,8 @@
             </div>
             <p class="group-foot">{t('settings.associationsHint')} {t('settings.iconsNote')}</p>
           </div>
+        {:else if current.id === 'updates'}
+          <UpdatesPane />
         {:else if current.id === 'advanced'}
           <div>
             <div class="group">
@@ -339,6 +349,16 @@
             <h2>Astra Zip</h2>
             <p class="ver">{t('settings.version', { version: settings.sys.version })}</p>
             <p class="by">{t('settings.by')}</p>
+            {#if updates.info?.configured && updates.info?.supported}
+              <button
+                type="button"
+                class="btn about-check"
+                onclick={() => {
+                  ui.settingsPane = 'updates';
+                  void updates.check();
+                }}><Icon name="arrowDownCircle" size={14} />{t('updates.shortcut')}</button
+              >
+            {/if}
           </div>
           <div>
             <p class="group-title">{t('settings.licenses')}</p>
@@ -599,6 +619,13 @@
   .fmt {
     font-weight: 550;
     font-size: var(--fs-sm);
+  }
+  .rerun {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .about-check {
+    margin-top: 14px;
   }
   .about {
     display: flex;
