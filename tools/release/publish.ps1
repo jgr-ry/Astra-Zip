@@ -70,13 +70,21 @@ foreach ($l in $langs) {
 
 # --- El repositorio de actualizaciones, junto a la compilación ----------------------
 $site = Join-Path $dev 'Astra-Zip-Updates'
-if (Test-Path (Join-Path $site '.git')) {
-  Native { git -C $site pull --ff-only }
-  if ($LASTEXITCODE -ne 0) { Fail "git pull de $Repo falló." }
-} else {
+if (-not (Test-Path (Join-Path $site '.git'))) {
   if (-not $Remote) { $Remote = "https://github.com/$Repo.git" }
   Native { git clone $Remote $site }
   if ($LASTEXITCODE -ne 0) { Fail "git clone de $Repo falló (¿existe el repositorio público $Repo?)." }
+}
+# La primera vez el repositorio está vacío: no hay nada que bajar y la rama
+# main se crea con la primera publicación.
+Native { git -C $site ls-remote --exit-code --heads origin main }
+if ($LASTEXITCODE -eq 0) {
+  Native { git -C $site pull --ff-only origin main }
+  if ($LASTEXITCODE -ne 0) { Fail "git pull de $Repo falló: mira .astrazip-dev\publish.log." }
+} elseif ($LASTEXITCODE -eq 2) {
+  Native { git -C $site symbolic-ref HEAD refs/heads/main }
+} else {
+  Fail "No se pudo conectar con github.com/$Repo: mira .astrazip-dev\publish.log."
 }
 $dest = Join-Path (Join-Path $site 'releases') $version
 if (Test-Path $dest) { Fail "$version ya está publicada. Sube la versión en package.json y Cargo.toml." }
@@ -173,7 +181,7 @@ $rows
 Native { git -C $site add -A }
 Native { git -C $site commit -m "Astra Zip $version" }
 if ($LASTEXITCODE -ne 0) { Fail "git commit falló." }
-Native { git -C $site push }
+Native { git -C $site push -u origin main }
 if ($LASTEXITCODE -ne 0) { Fail "git push a $Repo falló (¿sesión de GitHub en este PC?)." }
 
 Say ""
