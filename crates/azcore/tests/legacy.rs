@@ -128,7 +128,9 @@ fn check(archive: &Path, fmt: Format, src: &Path, empty_dir: Option<&str>) {
     let tmp = tempfile::tempdir().unwrap();
     let dest = tmp.path().join("out");
     let rep = a.extract(&ExtractOptions { dest: dest.clone(), overwrite: Overwrite::Replace, ..Default::default() }, None, &Progress::new()).unwrap();
-    assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+    // Links are only created on Unix; elsewhere they are skipped with a warning.
+    let warnings: Vec<&String> = rep.warnings.iter().filter(|w| cfg!(unix) || !w.contains("was not created")).collect();
+    assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(rep.files, files);
     let mut want = snapshot(src);
     want.remove("vacía");

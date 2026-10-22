@@ -64,7 +64,9 @@ fn extract(image: &Path) -> (Archive, BTreeMap<String, Option<Vec<u8>>>) {
     assert!(t.failed.is_empty(), "{:?}", t.failed);
     let out = tempfile::tempdir().unwrap();
     let r = a.extract(&ExtractOptions { dest: out.path().to_path_buf(), overwrite: Overwrite::Replace, ..Default::default() }, None, &Progress::new()).unwrap();
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // Links are only created on Unix; elsewhere they are skipped with a warning.
+    let warnings: Vec<&String> = r.warnings.iter().filter(|w| cfg!(unix) || !w.contains("was not created")).collect();
+    assert!(warnings.is_empty(), "{warnings:?}");
     (a, snapshot(out.path()))
 }
 

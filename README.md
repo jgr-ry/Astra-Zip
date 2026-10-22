@@ -8,19 +8,19 @@
 
 *Comprimir y descomprimir, sin esperar.*
 
-Astra Zip es un compresor de archivos para Windows (y Linux/macOS) hecho para sustituir a WinRAR. Abre todo lo habitual, incluido RAR, y crea ZIP, 7Z, TAR y autoextraíbles `.exe` usando **todos los núcleos del procesador**. Cifra con AES-256, repara ZIP dañados, analiza con Microsoft Defender y busca dentro de tus archivos, todo con una interfaz limpia, al estilo de las apps de Apple. Es la hermana de [Astra](https://github.com/jgr-ry/ASTRA-UPDATES). La ha hecho **JoseGR**, con código propio en Rust.
+Astra Zip es un compresor de archivos para Windows (y Linux/macOS) hecho para sustituir a WinRAR. Abre todo lo que abre WinRAR (RAR, ZIP, 7Z, ISO, CAB, ARJ, LZH, TAR, GZ, BZ2, XZ, Z, UUE…) y crea ZIP, 7Z, TAR y autoextraíbles `.exe` usando **todos los núcleos del procesador**. Cifra con AES-256, repara ZIP dañados, analiza con Microsoft Defender y busca dentro de tus archivos, todo con una interfaz limpia, al estilo de las apps de Apple. Es la hermana de [Astra](https://github.com/jgr-ry/ASTRA-UPDATES). La ha hecho **JoseGR**, con código propio en Rust.
 
 ![Astra Zip](docs/screenshots/browser-light.png)
 
 <p align="center"><img src="docs/file-icons.png" alt="Icono de la app y de cada tipo de archivo" width="900"></p>
 
-La app tiene su propio logo. Cada formato tiene también su propio icono en el Explorador de Windows: `.zip`, `.rar`, `.7z`, `.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, volúmenes `.001` y autoextraíbles.
+La app tiene su propio logo. Cada formato tiene también su propio icono en el Explorador de Windows, como en WinRAR: `.zip`, `.rar`, `.7z`, `.tar`, `.gz`, `.xz`, `.bz2`, `.zst`, `.iso`, `.cab`, `.arj`, `.lzh`, `.Z`, `.lz`, `.uue`, volúmenes `.001` y autoextraíbles.
 
 ### Astra Zip frente a WinRAR
 
 | Función | WinRAR | Astra Zip |
 |---|---|---|
-| Abrir ZIP, RAR, 7Z, TAR, GZ, XZ, BZ2 | ✓ | ✓ (además ZST, TAR.ZST y ZIP con Zstandard) |
+| Abrir RAR, ZIP, 7Z, ISO, CAB, ARJ, LZH, TAR, GZ, BZ2, XZ, Z, UUE, JAR | ✓ | ✓ todos, y además ZST, LZ (lzip), XXE, ZIPX con PPMd y las ISO UDF de Windows |
 | Crear ZIP | ✓ | ✓, **en paralelo**: varios archivos a la vez y cada archivo grande partido en trozos |
 | Crear 7Z / TAR.* | – / – | ✓ / ✓ |
 | Crear RAR | ✓ | – (formato cerrado; Astra Zip lo abre todo, pero no escribe RAR) |
@@ -36,7 +36,8 @@ La app tiene su propio logo. Cada formato tiene también su propio icono en el E
 | Analizar con antivirus | ✓ | ✓ (Microsoft Defender) |
 | Contraseñas guardadas | ✓ | ✓, en el Administrador de credenciales de Windows, y se prueban solas |
 | Benchmark | ✓ | ✓ (todos los códecs) |
-| Menú contextual del Explorador | ✓ | ✓ |
+| Menú contextual del Explorador | ✓ submenú con iconos y nombres reales | ✓ igual: «Extraer en "Fotos\\"», «Añadir a "Fotos.zip"», con iconos |
+| Hacerse app predeterminada | ✓ (casillas de asociación) | ✓ casillas y un botón «Hacer predeterminada»; si Windows pide confirmarlo, abre Configuración en la página de Astra Zip y marca los formatos que Windows abre con otra app |
 | Arrastrar al Explorador | ✓ | ✓ |
 | Abrir un comprimido dentro de otro | ✓ | ✓ |
 | Extraer varios archivos a la vez | ✓ | ✓, cada uno en su carpeta |
@@ -57,7 +58,7 @@ Lo único de WinRAR que no tiene es lo propio del formato RAR, crear RAR y su re
 
 | | |
 |---|---|
-| **Abrir** | ZIP (Deflate, Deflate64, BZip2, LZMA, XZ, Zstandard, AES y ZipCrypto), **7Z** (LZMA/LZMA2, PPMd, BZip2, AES, cabeceras cifradas), **RAR** 4 y 5 (cifrados, sólidos y multivolumen), TAR, TAR.GZ/XZ/BZ2/ZST, GZ, XZ, BZ2, ZST y volúmenes `.001`. Se pueden abrir comprimidos dentro de comprimidos. |
+| **Abrir** | ZIP y ZIPX (Deflate, Deflate64, BZip2, LZMA, XZ, Zstandard, PPMd, Implode/Shrink/Reduce antiguos, AES y ZipCrypto; también JAR, APK, CBZ…), **7Z** (LZMA/LZMA2, PPMd, BZip2, AES, cabeceras cifradas), **RAR** 4 y 5 (cifrados, sólidos, multivolumen y autoextraíbles), **ISO** (ISO 9660 con Joliet y Rock Ridge, y UDF 1.02–2.60, que es lo que usan las ISO de Windows), **CAB** (MSZIP y LZX, también juegos de varios .cab), **ARJ** (métodos 0–4 y volúmenes `.a01`), **LZH/LHA** (lh0–lh7), TAR, TAR.GZ/XZ/BZ2/ZST/Z/LZ, GZ, XZ, BZ2, ZST, **Z** (compress de Unix), **LZ** (lzip), **UUE/XXE/base64** y volúmenes `.001`. Los formatos se reconocen por su contenido, aunque estén renombrados. Se pueden abrir comprimidos dentro de comprimidos. |
 | **Crear** | ZIP, 7Z, TAR (+GZ/XZ/BZ2/ZST), GZ/XZ/BZ2/ZST de un solo archivo y **autoextraíbles `.exe`**. Hay seis niveles, de "sin compresión" a "ultra". Opciones: contraseña AES-256, nombres cifrados (7Z), archivos sólidos, volúmenes, exclusiones (`*.tmp`, `node_modules`…), comentario y borrar los originales al terminar. Los originales solo se borran después de comprobar el archivo nuevo, y solo lo que entró en él. |
 | **Extraer** | Todo o una selección. Puedes elegir carpeta o usar "Extraer aquí" inteligente, que solo crea carpeta si hace falta. Si un archivo ya existe: Reemplazar, Omitir, Renombrar, "Si es más nuevo" o Preguntar (con "aplicar a todos"). También se pueden extraer varios comprimidos a la vez, arrastrar archivos al Explorador y borrar el comprimido al terminar. |
 | **Editar** | Añadir, borrar, renombrar, crear carpetas y editar el comentario. En ZIP no se recomprime nada: borrar un archivo de un ZIP de 10 GB tarda segundos. |
@@ -66,7 +67,7 @@ Lo único de WinRAR que no tiene es lo propio del formato RAR, crear RAR y su re
 | **Seguridad** | Análisis con Microsoft Defender. Contraseñas guardadas en el Administrador de credenciales. |
 | **Vista rápida** | Con la barra espaciadora ves textos, código, imágenes o el volcado hexadecimal sin extraer nada. |
 | **Herramientas** | Checksums (CRC32, SHA-256, BLAKE3), dividir y unir, exportar la lista del archivo (TXT, CSV o HTML) y benchmark. |
-| **Windows** | Menú contextual (Comprimir…, Comprimir en ZIP aquí, Extraer aquí, Extraer en carpeta, Extraer en…), iconos propios por formato, "Abrir con", efecto Mica, claro/oscuro y color de acento. |
+| **Windows** | Menú contextual como el de WinRAR: submenú *Astra Zip* con iconos y los nombres reales («Abrir con Astra Zip», «Extraer ficheros…», «Extraer en "Fotos\\"», «Extraer aquí», «Añadir al archivo…», «Añadir a "Fotos.zip"»). En Windows 11 está en «Mostrar más opciones». Iconos propios por formato, "Abrir con", botón **Hacer predeterminada**, efecto Mica, claro/oscuro y color de acento. |
 | **Idiomas** | Español, English, Català, Français, Deutsch, Italiano y Português. Se cambia al momento y en "Automático" sigue el idioma de Windows. El menú del Explorador, los tipos de archivo, el autoextraíble y el instalador hablan el mismo idioma. |
 | **Actualizaciones** | Como Astra: busca versiones nuevas al arrancar y cada 6 horas, avisa, las descarga, comprueba la firma de JoseGR y se instala sola. Nunca instala nada sin esa firma. Tras actualizar enseña las novedades. |
 | **Terminal** | `az a`, `az x`, `az l`, `az t`, `az repair`, `az convert`, `az hash`, `az split`, `az join`, `az bench` (`--json` para scripts). |
@@ -101,14 +102,15 @@ Medido en un servidor de solo **2 núcleos** con 236 MB repartidos en 10.717 arc
 - **Escritura segura**: crear y editar escriben primero en un archivo temporal y solo sustituyen al original cuando el nuevo está completo. Si cancelas o hay un error, nunca queda un archivo a medias. Un 7Z o TAR con daños no se reconstruye sin avisar.
 - **Privacidad**: sin servidor, sin cuentas, sin telemetría.
 
-Revisado por un auditor independiente. Cada fallo que encontró tiene ya su prueba automática: las 36 pruebas comprueban cada formato byte a byte y se contrastan con `unzip`, `tar`, `gzip`, `bzip2`, `pyzipper` y `py7zr`.
+Revisado por un auditor independiente. Cada fallo que encontró tiene ya su prueba automática. Las casi 100 pruebas del motor comprueban cada formato byte a byte con archivos hechos por las herramientas originales: `unzip`, `tar`, `gzip`, `bzip2`, `pyzipper`, `py7zr`, `compress`, `lzip`, `uuencode`, 7-Zip, `arj`, `lha`, `gcab`, `genisoimage` y `mkudffs`, más los CAB de prueba de libmspack. Los lectores de los formatos antiguos se prueban también con miles de archivos dañados a propósito: ninguno los cuelga ni los hace fallar.
 
 ### Instalar
 
 Descarga `Astra Zip_x.y.z_x64-setup.exe` y ábrelo. Las versiones firmadas se publican en `jgr-ry/Astra-Zip-Updates`; las de prueba, en *Actions › CI › artifacts*.
 
 - **Instalador:** está en 7 idiomas con selector y muestra la licencia. No pide administrador (se instala para tu usuario) e instala WebView2 si falta. Crea la entrada en el menú Inicio, y al terminar puede abrir Astra Zip.
-- **Integración con Windows:** al instalar se añaden el menú contextual, los iconos de cada formato y la asociación de archivos.
+- **Integración con Windows:** al instalar se añaden el menú contextual, los iconos de cada formato y la asociación de archivos (todos menos ISO, que Windows monta con doble clic; se puede marcar). Al actualizar se respeta lo que hayas elegido.
+- **Predeterminada:** *Ajustes › Integración con Windows › Hacer predeterminada*. Si antes elegiste otra app con "Usar siempre", Windows exige confirmarlo: Astra Zip abre Configuración justo en su página y basta un clic.
 - **Desinstalar:** se quita todo, y puedes borrar también tus ajustes.
 - **Primera vez:** una configuración corta para elegir idioma, aspecto, integración con Windows y actualizaciones. Todo se puede cambiar después en *Ajustes*.
 - **Otros programas:** si una extensión ya la abría otro programa, Astra Zip se la devuelve cuando la desactivas. Lo que elijas en "Abrir con → Usar siempre" de Windows sigue mandando.
@@ -136,11 +138,13 @@ npm run dev                    # solo la interfaz en el navegador, con datos de 
 crates/azcore   el motor: formatos, escritor ZIP propio, reparar, editar, convertir, buscar…
 crates/azcli    `az`, la herramienta de terminal
 crates/azsfx    el programa autoextraíble que va dentro de cada .exe
+crates/azshell  el menú del Explorador (extensión de Windows, como la de WinRAR)
 crates/azapp    la app de escritorio (Tauri 2): comandos, trabajos, integración con Windows
 ui/             la interfaz (Svelte 5 + TypeScript), en 7 idiomas
 locales/        textos del menú del Explorador, avisos y novedades (7 idiomas)
 tools/release/  crear la clave de firma y publicar versiones
 assets/         iconos de cada formato (SVG)
+tools/icons/    iconos del menú del Explorador
 docs/API.md     el contrato entre la interfaz y el motor
 ```
 
@@ -152,7 +156,11 @@ La extracción de RAR usa el código de UnRAR de RARLAB bajo su licencia: solo e
 
 Astra Zip is a fast archive manager with an Apple-style interface, meant to replace WinRAR.
 
-**Opens:** ZIP, 7Z, RAR (v4/v5, encrypted, solid, multi-volume), TAR and its compressed variants, GZ/XZ/BZ2/ZST, split `.001` volumes, and archives nested inside archives.
+**Opens** everything WinRAR opens, and more:
+- ZIP/ZIPX (incl. PPMd), 7Z and RAR (v4/v5, encrypted, solid, multi-volume, self-extracting);
+- ISO (ISO 9660, Joliet, Rock Ridge and UDF up to 2.60), CAB (MSZIP, LZX), ARJ and LZH;
+- TAR and its compressed variants, GZ/XZ/BZ2/ZST, Z, LZ and UUE/XXE;
+- split volumes, and archives nested inside archives.
 
 **Creates** ZIP, 7Z, TAR and self-extracting `.exe` files, using every CPU core:
 - its own parallel ZIP writer, with chunk-parallel Deflate;
@@ -164,7 +172,11 @@ Astra Zip is a fast archive manager with an Apple-style interface, meant to repl
 - tests, repairs, converts, finds files inside archives, scans with Microsoft Defender, hashes, splits/joins and benchmarks;
 - saved passwords are kept in Windows Credential Manager.
 
-**Windows integration:** Explorer context menu, its own icon per archive format, "Open with", drag-out and Mica.
+**Windows integration:**
+- a WinRAR-style Explorer menu (its own shell extension, with icons and real names such as *Extract to "Photos\\"*);
+- its own icon per archive format;
+- a *Make default* button;
+- "Open with", drag-out and Mica.
 
 It ships with `az`, a command-line twin. Build with `npm ci && npx tauri build`. Made by JoseGR.
 

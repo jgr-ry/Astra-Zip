@@ -24,7 +24,7 @@ jobs:
       - name: Tools to cross-check our archives
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip zip
+          sudo apt-get install -y unzip zip ncompress lzip
           pip install --break-system-packages pyzipper py7zr
       - name: Installer files without BOM
         # Tauri adds the UTF-8 BOM itself to the licence and language files;
@@ -36,9 +36,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy -p azcore -p az -p azsfx --all-targets -- -D warnings
+        run: cargo clippy -p azcore -p az -p azsfx -p azshell --all-targets -- -D warnings
       - name: Tests
-        run: cargo test -p azcore -p az -p azsfx --release
+        run: cargo test -p azcore -p az -p azsfx -p azshell --release
 
   # The whole app on Windows: engine tests there too, the UI checks, and the installer.
   windows:
@@ -72,10 +72,10 @@ jobs:
       - name: Lint the app
         run: |
           npm run build
-          cargo build --release -p azsfx
-          cargo clippy -p azapp -p azsfx -- -D warnings
+          cargo build --release -p azsfx -p azshell
+          cargo clippy -p azapp -p azsfx -p azshell -- -D warnings
       - name: App tests (languages, updates, startup)
-        run: cargo test -p azapp --release
+        run: cargo test -p azapp -p azshell --release
       - name: Build the installer
         run: npx tauri build --bundles nsis
       - uses: actions/upload-artifact@v4
@@ -85,6 +85,7 @@ jobs:
             target/release/bundle/nsis/*.exe
             target/release/astra-zip.exe
             target/release/azsfx.exe
+            target/release/azshell.dll
           retention-days: 14
       - name: CLI
         run: cargo build --release -p az
