@@ -114,6 +114,10 @@ export interface CreateOptions {
   deleteSources: boolean;
   rootFolder: string | null;
   overwrite: boolean;
+  /** self-extracting .exe (ZIP only, no password, no volumes); output gets .exe */
+  sfx: boolean;
+  /** leave null: the app supplies its bundled extractor */
+  sfxStub: string | null;
 }
 
 export type EditOp =
@@ -240,11 +244,13 @@ export interface ExtractReport {
   skipped: number;
   warnings: string[];
   dest: string;
+  elapsedMs: number;
 }
 export interface TestReport {
   ok: number;
   bytes: number;
   failed: { path: string; error: string }[];
+  elapsedMs: number;
 }
 export interface CreateReport {
   output: string;
@@ -259,6 +265,38 @@ export interface RepairReport {
   damaged: string[];
   usedCentralDirectory: boolean;
   output: string;
+}
+
+export interface BatchItem {
+  archive: string;
+  dest: string | null;
+  files: number;
+  error: AzError | null;
+}
+
+export interface ScanReport {
+  /** false when Microsoft Defender could not be found */
+  available: boolean;
+  clean: boolean;
+  threats: string[];
+  files: number;
+}
+
+export interface FoundItem {
+  archive: string;
+  path: string;
+  size: number;
+  modified: number | null;
+}
+export interface FindReport {
+  found: FoundItem[];
+  archivesSearched: number;
+  skipped: string[];
+}
+
+export interface SavedPasswords {
+  supported: boolean;
+  passwords: string[];
 }
 
 // ---- events ----
@@ -309,7 +347,22 @@ export interface Backend {
   closeArchive(id: number): Promise<void>;
   setPassword(id: number, password: string): Promise<OpenedArchive>;
   reloadArchive(id: number): Promise<OpenedArchive>;
-  extract(id: number, options: ExtractOptions): Promise<number>;
+  extract(id: number, options: ExtractOptions, deleteAfter?: boolean): Promise<number>;
+  /** batch: each archive into its own folder (smart) or all into `dest`; job result BatchItem[] */
+  extractFiles(paths: string[], dest: string | null, smart: boolean): Promise<number>;
+  /** job result ScanReport */
+  scanArchive(id: number): Promise<number>;
+  /** job result FindReport */
+  findInArchives(root: string, pattern: string, recursive: boolean): Promise<number>;
+  /** temp copies of entries (drag-out, nested archives) */
+  extractToTemp(id: number, paths: string[]): Promise<string[]>;
+  writeTextFile(path: string, contents: string): Promise<void>;
+  savedPasswords(): Promise<SavedPasswords>;
+  setSavedPasswords(passwords: string[]): Promise<SavedPasswords>;
+  /** tries every saved password; null when none works */
+  trySavedPasswords(id: number): Promise<OpenedArchive | null>;
+  /** OS drag of files out of the window (tauri-plugin-drag). `icon` is a PNG path or data URL. */
+  startDrag(paths: string[], icon: string): Promise<void>;
   smartDestination(id: number, parent: string): Promise<string>;
   testArchive(id: number): Promise<number>;
   createArchive(options: CreateOptions): Promise<number>;

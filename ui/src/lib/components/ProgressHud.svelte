@@ -7,6 +7,7 @@
   import { jobs, fraction, type Job } from '../stores/jobs.svelte';
   import { i18n, t, type MessageKey } from '../i18n/index.svelte';
   import { eta } from '../util/format';
+  import { extension } from '../util/tree';
 
   let { standalone = false }: { standalone?: boolean } = $props();
 
@@ -53,11 +54,11 @@
           <div class="top">
             <span class="ico">
               {#if j.kind === 'compress'}
-                <FileIcon kind="archive" size={30} />
+                <FileIcon kind="archive" size={30} ext={extension(j.name)} sfx />
               {:else if j.kind === 'extract'}
                 <FileIcon kind="folder" size={30} />
               {:else}
-                <span class="gl"><Icon name={j.kind === 'test' ? 'test' : j.kind === 'hash' ? 'hash' : j.kind === 'benchmark' ? 'gauge' : j.kind === 'repair' ? 'wrench' : j.kind === 'split' || j.kind === 'join' ? 'scissors' : 'convert'} size={17} /></span>
+                <span class="gl"><Icon name={j.kind === 'scan' ? 'shield' : j.kind === 'find' ? 'search' : j.kind === 'test' ? 'test' : j.kind === 'hash' ? 'hash' : j.kind === 'benchmark' ? 'gauge' : j.kind === 'repair' ? 'wrench' : j.kind === 'split' || j.kind === 'join' ? 'scissors' : 'convert'} size={17} /></span>
               {/if}
             </span>
             <div class="head">

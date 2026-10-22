@@ -21,13 +21,15 @@
 
   let path = $state<string | null>(archive.opened?.info.path ?? null);
   let format = $state<Format>('sevenZ');
+  let sfx = $state(false);
+  const target = $derived(sfx ? 'sfx' : format);
   let level = $state<Level>(settings.value.defaultLevel);
   let password = $state('');
   let busy = $state(false);
   let outputEdited = $state<string | null>(null);
 
   const output = $derived(
-    outputEdited ?? (path ? hostJoin(hostDirname(path), stripArchiveExt(hostBasename(path)) + FORMAT_EXT[format]) : ''),
+    outputEdited ?? (path ? hostJoin(hostDirname(path), stripArchiveExt(hostBasename(path)) + (sfx ? '.exe' : FORMAT_EXT[format])) : ''),
   );
 
   async function pick() {
@@ -60,7 +62,7 @@
             sources: [],
             level,
             zipMethod: level === 'store' ? 'store' : s.defaultZipMethod === 'zstd' ? 'zstd' : 'deflate',
-            password: password && (format === 'zip' || format === 'sevenZ') ? password : null,
+            password: !sfx && password && (format === 'zip' || format === 'sevenZ') ? password : null,
             encryptNames: format === 'sevenZ' && !!password,
             solid: true,
             threads: s.threads,
@@ -71,6 +73,8 @@
             deleteSources: false,
             rootFolder: null,
             overwrite: false,
+            sfx,
+            sfxStub: null,
           }),
         'convert',
         hostBasename(output),
@@ -98,13 +102,24 @@
     <div class="group">
       <div class="row">
         <span class="label">{t('compress.format')}</span>
-        <Segmented label={t('compress.format')} bind:value={format} options={TARGETS.map((f) => ({ value: f, label: FORMAT_LABEL[f] }))} />
+        <Segmented
+          label={t('compress.format')}
+          value={target}
+          onchange={(v: string) => {
+            sfx = v === 'sfx';
+            format = v === 'sfx' ? 'zip' : (v as Format);
+            outputEdited = null;
+          }}
+          options={[...TARGETS.map((f) => ({ value: f as string, label: FORMAT_LABEL[f] })), { value: 'sfx', label: t('convert.sfxTarget'), hint: t('compress.sfxHint') }]}
+        />
       </div>
       <div class="row">
         <span class="label">{t('compress.level')}</span>
         <Select label={t('compress.level')} bind:value={level} minWidth={150} options={LEVELS.map((l) => ({ value: l, label: t(`compress.levels.${l}` as MessageKey) }))} />
       </div>
-      {#if format === 'zip' || format === 'sevenZ'}
+      {#if sfx}
+        <div class="row"><span class="label"><small class="sfxnote">{t('compress.sfxHint')} {t('compress.sfxNoPassword')}</small></span></div>
+      {:else if format === 'zip' || format === 'sevenZ'}
         <div class="row">
           <label class="label" for="cv-pw">{t('compress.password')}</label>
           <div class="pw"><PasswordField id="cv-pw" label={t('compress.password')} placeholder={t('compress.passwordPlaceholder')} bind:value={password} /></div>
@@ -125,6 +140,9 @@
 <style>
   .pw {
     width: 240px;
+  }
+  .sfxnote {
+    margin: 0 !important;
   }
   .out {
     flex: 2;

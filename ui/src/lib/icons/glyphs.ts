@@ -78,6 +78,10 @@ export const GLYPHS = {
   sun: '<circle cx="10" cy="10" r="3.2"/><path d="M10 3v1.6M10 15.4V17M17 10h-1.6M4.6 10H3M15 5l-1.1 1.1M6.1 13.9 5 15M15 15l-1.1-1.1M6.1 6.1 5 5"/>',
   copyDoc: '<rect x="6" y="3.5" width="9.5" height="11.5" rx="2"/><path d="M4.5 6.5v8.2a1.8 1.8 0 0 0 1.8 1.8h6.2"/>',
   arrowDownCircle: '<circle cx="10" cy="10" r="6.8"/><path d="M10 6.6v6.6M7.3 10.6 10 13.2l2.7-2.6"/>',
+  shield: '<path d="M10 3.2 15.5 5.3v4.1c0 3.4-2.3 5.9-5.5 7.3-3.2-1.4-5.5-3.9-5.5-7.3V5.3Z"/><path d="M10 6.6v6.2M7 9.7h6"/>',
+  findDoc: '<path d="M5.5 3.5h5.5l3.5 3.5v2.5"/><path d="M10.8 3.6V7.2h3.6"/><path d="M8 16.5H5.5a1.6 1.6 0 0 1-1.6-1.6V5.1a1.6 1.6 0 0 1 1.6-1.6"/><circle cx="12.6" cy="13" r="2.8"/><path d="m14.7 15.1 1.9 1.9"/>',
+  export: '<path d="M5.5 3.5h6l3.5 3.5v8.3a1.6 1.6 0 0 1-1.6 1.6H5.5a1.6 1.6 0 0 1-1.6-1.6V5.1a1.6 1.6 0 0 1 1.6-1.6Z"/><path d="M7 10h6M7 13h4"/>',
+  key: '<circle cx="7" cy="10" r="3.4"/><path d="M10.4 10h6.4M14.2 10v2.6M16.6 10v2"/>',
   pause: '<path d="M7.5 5.5v9M12.5 5.5v9"/>',
   stop: '<rect x="5.5" y="5.5" width="9" height="9" rx="2"/>',
 } as const;

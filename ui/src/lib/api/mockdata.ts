@@ -83,6 +83,7 @@ const AURORA: Spec[] = [
   ['Privado/banco/extracto-octubre.pdf', 498_002, 0.8, 'Deflate', true],
   ['Herramientas/AstraSetup-1.4.0.exe', 38_402_118, 0.94],
   ['Herramientas/drivers.zip', 12_004_880, 0.998, 'Store'],
+  ['Fotos/Retratos/sesión estudio.7z', 41_204_998, 0.97, 'Store'],
   ['Herramientas/config/.env.example', 640, 0.58],
   ['Herramientas/config/ajustes.ini', 2_210, 0.37],
   ['.DS_Store', 6_148, 0.12],
@@ -175,6 +176,39 @@ export function lockedEntries(): Entry[] {
     crc32: 0x1badb002 + index,
     method: 'LZMA2',
     encrypted: true,
+    isSymlink: false,
+  }));
+}
+
+export const TEMP = `${HOME}\\AppData\\Local\\Temp\\astra-zip`;
+export const DEMO_BATCH = [
+  `${DOWNLOADS}\\fotos-boda.zip`,
+  `${DOWNLOADS}\\facturas 2025.7z`,
+  `${DOWNLOADS}\\plantillas.tar.gz`,
+  `${DOWNLOADS}\\descarga-incompleta.zip`,
+];
+
+/** Contents of the nested drivers.zip (Proyecto Aurora › Herramientas › drivers.zip). */
+export function nestedEntries(): Entry[] {
+  const r = rng(5);
+  const specs: [string, number, number][] = [
+    ['LÉEME.txt', 2_204, 0.4],
+    ['audio/realtek-hd-6.0.9.exe', 4_402_118, 0.97],
+    ['audio/notas de la versión.txt', 6_118, 0.38],
+    ['red/intel-wifi-23.60.exe', 5_120_220, 0.96],
+    ['red/bluetooth-23.60.exe', 1_884_002, 0.95],
+    ['gráfica/amd-adrenalin-24.10.zip', 812_440, 0.99],
+  ];
+  return specs.map(([path, size, ratio], index) => ({
+    index,
+    path,
+    isDir: false,
+    size,
+    packed: Math.round(size * ratio),
+    modified: NOW - Math.floor(r() * 60) * DAY,
+    crc32: Math.floor(r() * 0xffffffff),
+    method: ratio > 0.97 ? 'Store' : 'Deflate',
+    encrypted: false,
     isSymlink: false,
   }));
 }

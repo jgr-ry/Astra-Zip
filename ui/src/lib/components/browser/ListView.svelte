@@ -9,7 +9,7 @@
   import { extension, type Node } from '../../util/tree';
   import { ratio } from '../../util/format';
   import { kindLabel } from './kindLabel';
-  import { activate, contextMenuFor } from './browserActions';
+  import { activate, armDragOut, contextMenuFor } from './browserActions';
   import type { SortKey } from '../../util/tree';
 
   let { onfocusitem }: { onfocusitem?: () => void } = $props();
@@ -164,6 +164,8 @@
           tabindex="-1"
           onkeydown={undefined}
           onclick={(e) => click(e, n)}
+          onpointerdown={(e) => armDragOut(e, n)}
+          ondragstart={(e) => e.preventDefault()}
           ondblclick={() => dbl(n)}
           oncontextmenu={(e) => {
             e.stopPropagation();

@@ -9,12 +9,13 @@
   import { recents } from '../../stores/recents.svelte';
   import { settings } from '../../stores/settings.svelte';
   import { openArchive, closeArchive } from '../../stores/actions';
-  import { hostBasename } from '../../util/tree';
+  import { extension, hostBasename } from '../../util/tree';
   import type { Node } from '../../util/tree';
   import { FORMAT_LABEL } from '../../util/filetypes';
   import { menu } from '../../stores/menu.svelte';
 
-  const TOOLS: { id: ToolId; icon: GlyphName; key: 'tools.repair' | 'tools.convert' | 'tools.test' | 'tools.checksums' | 'tools.splitJoin' | 'tools.benchmark' }[] = [
+  const TOOLS: { id: ToolId; icon: GlyphName; key: 'tools.find' | 'tools.repair' | 'tools.convert' | 'tools.test' | 'tools.checksums' | 'tools.splitJoin' | 'tools.benchmark' }[] = [
+    { id: 'find', icon: 'findDoc', key: 'tools.find' },
     { id: 'repair', icon: 'wrench', key: 'tools.repair' },
     { id: 'convert', icon: 'convert', key: 'tools.convert' },
     { id: 'test', icon: 'test', key: 'tools.test' },
@@ -138,7 +139,7 @@
             <span class="disclosure" class:open={expanded.has('')} role="presentation" onclick={(e) => toggle('', e)}>
               <Icon name="chevronRight" size={10} stroke={2.2} />
             </span>
-            <span class="ico"><FileIcon kind="archive" size={16} /></span>
+            <span class="ico"><FileIcon kind="archive" size={16} ext={extension(archiveName)} /></span>
             <span class="truncate">{archiveName}</span>
             <span class="badge">{FORMAT_LABEL[archive.opened.info.format]}</span>
           </button>
@@ -158,7 +159,7 @@
       {#each recentList as r (r.path)}
         <li>
           <button type="button" class="item" title={r.path} onclick={() => openArchive(r.path)}>
-            <span class="ico"><FileIcon kind="archive" size={16} /></span>
+            <span class="ico"><FileIcon kind="archive" size={16} ext={extension(r.path)} /></span>
             <span class="truncate">{hostBasename(r.path)}</span>
           </button>
         </li>

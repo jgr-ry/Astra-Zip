@@ -22,6 +22,10 @@
   import { jobs } from './lib/stores/jobs.svelte';
   import { settings } from './lib/stores/settings.svelte';
   import { recents } from './lib/stores/recents.svelte';
+  import { passwords } from './lib/stores/passwords.svelte';
+  import ScanSheet from './lib/components/sheets/ScanSheet.svelte';
+  import BatchSheet from './lib/components/sheets/BatchSheet.svelte';
+  import BatchResultSheet from './lib/components/sheets/BatchResultSheet.svelte';
   import { closeArchive, handleDrop, handleStartup, pickAndOpen, pickSourcesAndCompress } from './lib/stores/actions';
   import { runDemo } from './lib/demo';
 
@@ -40,6 +44,7 @@
       offs.push(await api.listen('app://drag-enter', () => (ui.dragging = true)));
       offs.push(await api.listen('app://drag-leave', () => (ui.dragging = false)));
       void recents.refresh();
+      void passwords.load();
       ready = true;
       const req = await api.startupRequest().catch(() => null);
       if (req) await handleStartup(req);
@@ -139,6 +144,12 @@
     <ExtractSheet state={ui.sheet} />
   {:else if ui.sheet?.type === 'compress'}
     <CompressSheet state={ui.sheet} />
+  {:else if ui.sheet?.type === 'scan'}
+    <ScanSheet state={ui.sheet} />
+  {:else if ui.sheet?.type === 'batch'}
+    <BatchSheet state={ui.sheet} />
+  {:else if ui.sheet?.type === 'batchResult'}
+    <BatchResultSheet state={ui.sheet} />
   {/if}
 
   {#if ui.quickLook && archive.opened}

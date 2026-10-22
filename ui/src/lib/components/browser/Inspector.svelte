@@ -11,7 +11,8 @@
   import { FORMAT_LABEL, FORMAT_TINT, kindOfName } from '../../util/filetypes';
   import { hostBasename, hostDirname, extension } from '../../util/tree';
   import { savings, formatCrc } from '../../util/format';
-  import { setComment } from '../../stores/actions';
+  import { scanCurrent, setComment } from '../../stores/actions';
+  import { canScan } from './browserActions';
   import { kindLabel } from './kindLabel';
   import { api } from '../../api';
 
@@ -104,6 +105,14 @@
         </div>
       </dl>
     </section>
+
+    {#if canScan()}
+      <button type="button" class="card scan" onclick={scanCurrent}>
+        <span class="scan-ico"><Icon name="shield" size={16} /></span>
+        <span class="truncate">{t('browser.scan')}</span>
+        <Icon name="chevronRight" size={11} stroke={2} />
+      </button>
+    {/if}
 
     <section class="card">
       <div class="sec-head">
@@ -202,6 +211,34 @@
     background: var(--bg-group);
     box-shadow: 0 0 0 var(--hair) var(--sep-strong);
     min-width: 0;
+  }
+  .scan {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border: 0;
+    text-align: left;
+    font-size: var(--fs);
+    color: var(--text);
+  }
+  .scan:hover {
+    background: var(--control-hover);
+  }
+  .scan .truncate {
+    flex: 1;
+  }
+  .scan > :global(svg:last-child) {
+    color: var(--text-3);
+  }
+  .scan-ico {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    color: #fff;
+    background: linear-gradient(180deg, #4cc3ff, #0a84ff);
   }
   .hero {
     display: flex;

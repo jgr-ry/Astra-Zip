@@ -1,7 +1,7 @@
 <script lang="ts">
   import FileIcon from '../../icons/FileIcon.svelte';
   import { kindOfName } from '../../util/filetypes';
-  import { hostBasename, hostDirname } from '../../util/tree';
+  import { extension, hostBasename, hostDirname } from '../../util/tree';
   import { t } from '../../i18n/index.svelte';
 
   let { path, label, onpick }: { path: string | null; label: string; onpick: () => void } = $props();
@@ -9,7 +9,7 @@
 
 <div class="pick">
   {#if path}
-    <FileIcon kind={kindOfName(hostBasename(path))} size={32} />
+    <FileIcon kind={kindOfName(hostBasename(path))} size={32} ext={extension(path)} />
     <div class="txt">
       <strong class="truncate" title={path}>{hostBasename(path)}</strong>
       <span class="truncate">{hostDirname(path)}</span>
@@ -17,7 +17,7 @@
     <button type="button" class="btn" onclick={onpick}>{t('common.choose')}</button>
   {:else}
     <button type="button" class="empty" onclick={onpick}>
-      <FileIcon kind="archive" size={32} />
+      <FileIcon kind="archive" size={32} ext="zip" />
       <span>{label}</span>
     </button>
   {/if}

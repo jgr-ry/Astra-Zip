@@ -177,6 +177,19 @@ async fn extract_to_temp(state: State<'_, AppState>, id: u32, paths: Vec<String>
     Ok(extras::extract_to_temp(a, &paths, "out")?.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
 }
 
+/// The little picture shown under the pointer while dragging files out.
+#[tauri::command(rename_all = "camelCase")]
+async fn drag_icon() -> CmdResult<String> {
+    let path = std::env::temp_dir().join("AstraZip").join("drag-icon.png");
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::at(dir, e))?;
+        }
+        std::fs::write(&path, include_bytes!("../icons/128x128.png")).map_err(|e| Error::at(&path, e))?;
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[tauri::command(rename_all = "camelCase")]
 async fn write_text_file(path: String, contents: String) -> CmdResult<()> {
     std::fs::write(&path, contents).map_err(|e| Error::at(&path, e))
@@ -620,6 +633,7 @@ pub fn run() {
             find_in_archives,
             extract_to_temp,
             write_text_file,
+            drag_icon,
             saved_passwords,
             set_saved_passwords,
             try_saved_passwords,

@@ -40,8 +40,19 @@ function loadPrefs(): { view: ViewMode; columns: ColumnDef[] } {
   return { view: 'list', columns: DEFAULT_COLUMNS.map((c) => ({ ...c })) };
 }
 
+/** A parent archive kept open while browsing an archive nested inside it. */
+export interface ParentArchive {
+  opened: OpenedArchive;
+  password: string | null;
+  folder: string;
+  /** path of the nested archive inside the parent */
+  childPath: string;
+}
+
 class ArchiveStore {
   opened = $state.raw<OpenedArchive | null>(null);
+  /** chain of parent archives, outermost first (archives inside archives) */
+  parents = $state.raw<ParentArchive[]>([]);
   tree = $state.raw<Tree | null>(null);
   loading = $state<string | null>(null);
   error = $state<{ path: string; error: AzError } | null>(null);
@@ -125,7 +136,33 @@ class ArchiveStore {
     if (this.opened) this.setOpened(this.opened, showHidden, true);
   }
 
+  /** Opens `child` as an archive nested in the current one, keeping the current one as parent. */
+  pushNested(child: OpenedArchive, childPath: string, showHidden: boolean) {
+    if (!this.opened) return;
+    this.parents = [...this.parents, { opened: this.opened, password: this.password, folder: this.folder, childPath }];
+    this.password = null;
+    this.setOpened(child, showHidden);
+  }
+
+  /** Returns to the parent archive; returns the child that was closed. */
+  popNested(showHidden: boolean): OpenedArchive | null {
+    const parent = this.parents.at(-1);
+    if (!parent) return null;
+    const child = this.opened;
+    this.parents = this.parents.slice(0, -1);
+    this.setOpened(parent.opened, showHidden);
+    this.password = parent.password;
+    if (this.tree?.byPath.get(parent.folder)?.isDir) {
+      this.folder = parent.folder;
+      this.selection = new Set([parent.childPath]);
+      this.focusPath = parent.childPath;
+      this.anchor = parent.childPath;
+    }
+    return child;
+  }
+
   clear() {
+    this.parents = [];
     this.opened = null;
     this.tree = null;
     this.folder = '';

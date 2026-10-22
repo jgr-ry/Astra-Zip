@@ -1,7 +1,7 @@
 // Tracks background jobs through the job://progress|done|error|conflict events.
 import { api, type AzError, type Conflict, type ConflictChoice, type ProgressSnapshot } from '../api';
 
-export type JobKind = 'extract' | 'compress' | 'test' | 'edit' | 'convert' | 'repair' | 'hash' | 'benchmark' | 'split' | 'join';
+export type JobKind = 'extract' | 'compress' | 'test' | 'edit' | 'convert' | 'repair' | 'hash' | 'benchmark' | 'split' | 'join' | 'scan' | 'find';
 export type JobStatus = 'running' | 'conflict' | 'done' | 'error';
 
 export interface Job {

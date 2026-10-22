@@ -16,6 +16,9 @@ import type {
   Format,
   Preview,
   HashResult,
+  BatchItem,
+  FindReport,
+  ScanReport,
 } from './types';
 import * as D from './mockdata';
 import { hostBasename, hostDirname, hostJoin, normalizePath, stripArchiveExt } from '../util/tree';
@@ -72,6 +75,9 @@ export function createMockBackend(): Backend {
   let nextJob = 1;
   let conflictShown = false;
   let recents = [...D.RECENTS];
+  let savedPw: string[] = ['Verano2024!', 'oficina-2026'];
+  /** last text written with writeTextFile (the export demo shows it) */
+  const written = new Map<string, string>();
   let shell: ShellIntegration = { supported: true, contextMenu: true, associations: ['zip', 'sevenZ', 'rar', 'tarGz'] };
 
   const hashDemo = typeof location !== 'undefined' ? new URLSearchParams(location.hash.slice(1)) : new URLSearchParams();
@@ -263,11 +269,15 @@ export function createMockBackend(): Backend {
       if (!/\.(zip|7z|rar|tar|gz|tgz|xz|bz2|zst|001)$/i.test(lower))
         throw err('notAnArchive', `«${hostBasename(path)}» no es un archivo comprimido.`);
       const locked = lower === D.DEMO_LOCKED.toLowerCase();
+      // archives with hidden names are first tried with the saved passwords
+      if (locked && password === undefined && savedPw.includes(D.MOCK_PASSWORD)) password = D.MOCK_PASSWORD;
       if (locked && password === undefined) throw err('passwordRequired', 'Este archivo tiene los nombres cifrados.');
       if (locked && password !== D.MOCK_PASSWORD) throw err('wrongPassword', 'La contraseña no es correcta.');
       const format = D.formatOf(path);
-      const entries =
-        lower === D.DEMO_RAR.toLowerCase()
+      const nested = lower.startsWith(D.TEMP.toLowerCase());
+      const entries = nested
+        ? D.nestedEntries()
+        : lower === D.DEMO_RAR.toLowerCase()
           ? D.rarEntries()
           : locked
             ? D.lockedEntries()
@@ -279,13 +289,13 @@ export function createMockBackend(): Backend {
         path,
         format,
         entries,
-        comment: format === 'zip' ? 'Proyecto Aurora · copia del 22/10/2026\nNo compartir la carpeta Privado.' : null,
+        comment: format === 'zip' && !nested ? 'Proyecto Aurora · copia del 22/10/2026\nNo compartir la carpeta Privado.' : null,
         password: password ?? null,
         needsPassword: locked,
       };
       archives.set(a.id, a);
       const snap = snapshot(a);
-      touchRecent(path, snap.info.archiveSize, format);
+      if (!nested) touchRecent(path, snap.info.archiveSize, format);
       return snap;
     },
     async closeArchive(id) {
@@ -300,7 +310,7 @@ export function createMockBackend(): Backend {
     async reloadArchive(id) {
       return snapshot(get(id));
     },
-    async extract(id, options: ExtractOptions) {
+    async extract(id, options: ExtractOptions, deleteAfter) {
       const a = get(id);
       const files = selectEntries(a, options.selection);
       if (files.some((f) => f.encrypted) && !a.password)
@@ -314,8 +324,111 @@ export function createMockBackend(): Backend {
         durationMs: 2200,
         conflictAt:
           options.overwrite === 'ask' && readme ? { index: Math.min(4, files.length - 1), archivePath: readme.path, dest: options.dest } : null,
-        result: () => ({ files: files.length, dirs: 9, bytes, skipped: 0, warnings: [], dest: options.dest }),
+        result: () => {
+          if (deleteAfter && !options.selection.length) {
+            recents = recents.filter((r) => r.path !== a.path);
+            archives.delete(id);
+          }
+          return { files: files.length, dirs: 9, bytes, skipped: 0, warnings: [], dest: options.dest, elapsedMs: 2200 };
+        },
       });
+    },
+    async extractFiles(paths, dest, smart) {
+      const items: BatchItem[] = paths.map((p, i) => {
+        const name = stripArchiveExt(hostBasename(p));
+        const parent = dest ?? hostDirname(p);
+        if (/descarga-incompleta/i.test(p))
+          return { archive: p, dest: null, files: 0, error: err('corrupt', 'El archivo está truncado (faltan 1,8 MB al final).') };
+        return { archive: p, dest: smart ? hostJoin(parent, name) : parent, files: 12 + ((i * 37) % 90), error: null };
+      });
+      return runJob({
+        files: paths.map(hostBasename),
+        bytes: 380_000_000 * paths.length,
+        phase: 'extract',
+        durationMs: 1400 + paths.length * 500,
+        result: () => items,
+      });
+    },
+    async scanArchive(id) {
+      const a = get(id);
+      const files = a.entries.filter((e) => !e.isDir);
+      const mode = hashDemo.get('demo');
+      const report: ScanReport =
+        mode === 'scan-unavailable'
+          ? { available: false, clean: false, threats: [], files: 0 }
+          : mode === 'scan-threats'
+            ? {
+                available: true,
+                clean: false,
+                threats: ['Herramientas/AstraSetup-1.4.0.exe: Trojan:Win32/Wacatac.B!ml', 'Herramientas/drivers.zip › red/bluetooth-23.60.exe: PUA:Win32/Presenoker'],
+                files: files.length,
+              }
+            : { available: true, clean: true, threats: [], files: files.length };
+      return runJob({
+        files: ['Extrayendo a una carpeta temporal…', ...files.map((f) => f.path), 'Microsoft Defender analizando…'],
+        bytes: files.reduce((s, f) => s + f.size, 0),
+        phase: 'scan',
+        durationMs: 2400,
+        result: () => report,
+      });
+    },
+    async findInArchives(root, pattern, recursive) {
+      const pat = pattern.trim().toLowerCase();
+      const re = pat.includes('*') || pat.includes('?')
+        ? new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$')
+        : null;
+      const match = (name: string) => (re ? re.test(name.toLowerCase()) : name.toLowerCase().includes(pat));
+      const sources: [string, Entry[]][] = [
+        [D.DEMO_ARCHIVE, D.auroraEntries()],
+        [D.DEMO_RAR, D.rarEntries()],
+        [D.DEMO_TAR, D.tarEntries()],
+        [`${D.DOWNLOADS}\\fotos-boda.zip`, D.rarEntries().map((e) => ({ ...e, path: e.path.replace(/^.*\//, 'boda/') }))],
+      ];
+      const pool = recursive ? sources : sources.slice(0, 2);
+      const found = pool.flatMap(([archive, entries]) =>
+        entries.filter((e) => !e.isDir && match(e.path.split('/').pop() ?? '')).map((e) => ({ archive, path: e.path, size: e.size, modified: e.modified })),
+      );
+      const report: FindReport = { found, archivesSearched: pool.length + 3, skipped: recursive ? [D.DEMO_LOCKED, D.DEMO_CORRUPT] : [] };
+      void root;
+      return runJob({
+        files: pool.map(([p]) => hostBasename(p)),
+        bytes: 900_000_000,
+        phase: 'find',
+        durationMs: 1800,
+        result: () => report,
+      });
+    },
+    async extractToTemp(id, paths) {
+      get(id);
+      await delay(250);
+      return paths.map((p) => hostJoin(D.TEMP, hostBasename(p)));
+    },
+    async writeTextFile(path, contents) {
+      await delay(60);
+      written.set(path, contents);
+      (globalThis as unknown as { __astraLastWritten?: string }).__astraLastWritten = contents;
+      console.info('[mock] writeTextFile', path, contents.length, 'chars');
+    },
+    async savedPasswords() {
+      return { supported: true, passwords: [...savedPw] };
+    },
+    async setSavedPasswords(passwords) {
+      savedPw = [...new Set(passwords.filter(Boolean))];
+      return { supported: true, passwords: [...savedPw] };
+    },
+    async trySavedPasswords(id) {
+      await delay(120);
+      const a = get(id);
+      const needs = a.needsPassword || a.entries.some((e) => e.encrypted);
+      if (!needs || a.password) return snapshot(a);
+      // the Aurora demo accepts any of the saved passwords; the locked 7z only "astra"
+      const ok = a.needsPassword ? savedPw.includes(D.MOCK_PASSWORD) : savedPw.length > 0 && hashDemo.get('saved') === '1';
+      if (!ok) return null;
+      a.password = a.needsPassword ? D.MOCK_PASSWORD : savedPw[0];
+      return snapshot(a);
+    },
+    async startDrag(paths) {
+      console.info('[mock] startDrag', paths);
     },
     async smartDestination(id, parent) {
       const a = get(id);
@@ -332,10 +445,12 @@ export function createMockBackend(): Backend {
         bytes,
         phase: 'test',
         durationMs: 1600,
-        result: () => ({ ok: files.length, bytes, failed: [] }),
+        result: () => ({ ok: files.length, bytes, failed: [], elapsedMs: 1600 }),
       });
     },
     async createArchive(o: CreateOptions) {
+      if (o.sfx && (o.format !== 'zip' || o.password || o.volumeSize))
+        throw err('unsupported', 'Los autoextraíbles solo admiten ZIP sin contraseña ni volúmenes.');
       const names = o.sources.map(hostBasename);
       const input = 486_220_118;
       const factor = o.level === 'store' ? 1 : o.format === 'sevenZ' || o.format === 'tarXz' ? 0.52 : 0.64;
@@ -576,5 +691,7 @@ export const MOCK_PATHS = {
   corrupt: D.DEMO_CORRUPT,
   rar: D.DEMO_RAR,
   tar: D.DEMO_TAR,
+  batch: D.DEMO_BATCH,
+  temp: D.TEMP,
   password: D.MOCK_PASSWORD,
 };

@@ -11,7 +11,9 @@
   import { archive } from '../../stores/archive.svelte';
   import { t, type MessageKey } from '../../i18n/index.svelte';
   import type { Accent, Format, Level, Overwrite, Settings as S } from '../../api';
-  import { FORMAT_LABEL } from '../../util/filetypes';
+  import { FORMAT_LABEL, FORMAT_EXT } from '../../util/filetypes';
+  import { passwords } from '../../stores/passwords.svelte';
+  import FileIcon from '../../icons/FileIcon.svelte';
 
   interface PaneDef {
     id: SettingsPane;
@@ -25,6 +27,7 @@
       { id: 'general' as const, icon: 'gear' as const, tint: '#8e8e93', key: 'settings.general' as const },
       { id: 'compression' as const, icon: 'compress' as const, tint: '#5856d6', key: 'settings.compression' as const },
       { id: 'extraction' as const, icon: 'extract' as const, tint: '#007aff', key: 'settings.extraction' as const },
+      ...(passwords.supported ? [{ id: 'passwords' as const, icon: 'key' as const, tint: '#34c759', key: 'settings.passwords' as const }] : []),
       ...(settings.shell.supported ? [{ id: 'integration' as const, icon: 'windows' as const, tint: '#30b0c7', key: 'settings.integration' as const }] : []),
       { id: 'advanced' as const, icon: 'cpu' as const, tint: '#ff9500', key: 'settings.advanced' as const },
       { id: 'about' as const, icon: 'star' as const, tint: '#6f5cff', key: 'settings.about' as const },
@@ -82,6 +85,15 @@
   ];
 
   const current = $derived(panes.find((p) => p.id === ui.settingsPane) ?? panes[0]);
+
+  let newPw = $state('');
+  let shown = $state<string | null>(null);
+  function addPw() {
+    const v = newPw;
+    newPw = '';
+    void passwords.add(v);
+  }
+  const mask = (p: string) => '•'.repeat(Math.min(14, Math.max(8, p.length)));
 </script>
 
 <div class="settings">
@@ -246,6 +258,47 @@
               <Toggle checked={s.afterExtract === 'openFolder'} label={t('settings.afterExtract')} onchange={(v) => set('afterExtract', v ? 'openFolder' : 'nothing')} />
             </div>
           </div>
+        {:else if current.id === 'passwords'}
+          <div>
+            <div class="group">
+              <div class="row pw-intro">
+                <span class="key-ico"><Icon name="key" size={18} stroke={1.7} /></span>
+                <span class="label">{t('settings.passwordsSaved', { count: passwords.list.length })}<small>{t('settings.passwordsHint')}</small></span>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="group">
+              {#each passwords.list as pw (pw)}
+                <div
+                  class="row pw-row"
+                  role="listitem"
+                  onpointerenter={() => (shown = pw)}
+                  onpointerleave={() => shown === pw && (shown = null)}
+                >
+                  <span class="label mono pw-text" class:masked={shown !== pw}>{shown === pw ? pw : mask(pw)}</span>
+                  <button type="button" class="tb" aria-pressed={shown === pw} title={shown === pw ? t('settings.passwordsHide') : t('settings.passwordsReveal')} aria-label={shown === pw ? t('settings.passwordsHide') : t('settings.passwordsReveal')} onclick={() => (shown = shown === pw ? null : pw)}>
+                    <Icon name={shown === pw ? 'eyeOff' : 'eye'} size={15} />
+                  </button>
+                  <button type="button" class="tb del" title={t('common.remove')} aria-label={t('common.remove')} onclick={() => passwords.remove(pw)}>
+                    <Icon name="trash" size={15} />
+                  </button>
+                </div>
+              {:else}
+                <div class="row"><span class="label muted">{t('settings.passwordsEmpty')}</span></div>
+              {/each}
+              <form
+                class="row add-row"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  addPw();
+                }}
+              >
+                <input class="field grow" type="password" bind:value={newPw} placeholder={t('settings.passwordsPlaceholder')} aria-label={t('settings.passwordsPlaceholder')} autocomplete="off" />
+                <button type="submit" class="btn" disabled={!newPw}><Icon name="plus" size={12} stroke={2} />{t('settings.passwordsAdd')}</button>
+              </form>
+            </div>
+          </div>
         {:else if current.id === 'integration'}
           <div>
             <div class="group">
@@ -261,12 +314,15 @@
               <div class="assoc">
                 {#each ASSOC as f (f)}
                   <Checkbox checked={settings.shell.associations.includes(f)} onchange={(v) => toggleAssoc(f, v)}>
-                    <span class="fmt">{FORMAT_LABEL[f]}</span>
+                    <span class="fmt-cell">
+                      <FileIcon kind="archive" size={30} ext={FORMAT_EXT[f].slice(1)} />
+                      <span class="fmt">{FORMAT_LABEL[f]}</span>
+                    </span>
                   </Checkbox>
                 {/each}
               </div>
             </div>
-            <p class="group-foot">{t('settings.associationsHint')}</p>
+            <p class="group-foot">{t('settings.associationsHint')} {t('settings.iconsNote')}</p>
           </div>
         {:else if current.id === 'advanced'}
           <div>
@@ -492,6 +548,53 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px 16px;
     padding: 14px;
+  }
+  .fmt-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pw-intro {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .key-ico {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    color: #fff;
+    background: linear-gradient(180deg, #5fe07c, #28a745);
+    flex: none;
+  }
+  .pw-row {
+    min-height: 36px;
+  }
+  .pw-text {
+    letter-spacing: 0.04em;
+    user-select: text;
+  }
+  .pw-text.masked {
+    color: var(--text-2);
+    letter-spacing: 0.12em;
+  }
+  .pw-row .tb {
+    min-width: 26px;
+    height: 24px;
+  }
+  .pw-row .tb.del:hover {
+    color: var(--danger);
+  }
+  .add-row {
+    gap: 8px;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .muted {
+    color: var(--text-2);
   }
   .fmt {
     font-weight: 550;

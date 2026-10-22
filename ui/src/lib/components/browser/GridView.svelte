@@ -5,7 +5,7 @@
   import { i18n, t } from '../../i18n/index.svelte';
   import { kindOfName } from '../../util/filetypes';
   import { extension, type Node } from '../../util/tree';
-  import { activate, contextMenuFor } from './browserActions';
+  import { activate, armDragOut, contextMenuFor } from './browserActions';
 
   let { columns = $bindable(1) }: { columns?: number } = $props();
 
@@ -55,6 +55,8 @@
         tabindex="-1"
         data-path={n.path}
         onclick={(e) => click(e, n)}
+        onpointerdown={(e) => armDragOut(e, n)}
+        ondragstart={(e) => e.preventDefault()}
         ondblclick={() => activate(n)}
         oncontextmenu={(e) => ctx(e, n)}
         onkeydown={() => {}}

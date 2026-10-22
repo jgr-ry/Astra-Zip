@@ -6,10 +6,13 @@
   import ChecksumsTool from './ChecksumsTool.svelte';
   import SplitTool from './SplitTool.svelte';
   import BenchmarkTool from './BenchmarkTool.svelte';
+  import FindTool from './FindTool.svelte';
 </script>
 
 {#key ui.tool}
-  {#if ui.tool === 'repair'}
+  {#if ui.tool === 'find'}
+    <FindTool />
+  {:else if ui.tool === 'repair'}
     <RepairTool />
   {:else if ui.tool === 'convert'}
     <ConvertTool />

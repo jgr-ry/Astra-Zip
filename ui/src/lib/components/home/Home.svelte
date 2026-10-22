@@ -7,12 +7,14 @@
   import { ui, type ToolId } from '../../stores/ui.svelte';
   import { recents } from '../../stores/recents.svelte';
   import { archive } from '../../stores/archive.svelte';
-  import { pickAndOpen, pickSourcesAndCompress, openArchive } from '../../stores/actions';
-  import { hostBasename, hostDirname } from '../../util/tree';
+  import { pickAndOpen, pickSourcesAndCompress, openArchive, offerBatch } from '../../stores/actions';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { extension, hostBasename, hostDirname } from '../../util/tree';
   import { FORMAT_LABEL, FORMAT_TINT } from '../../util/filetypes';
   import { api } from '../../api';
 
   const TOOLS: { id: ToolId; icon: GlyphName; title: MessageKey; text: MessageKey; tint: string }[] = [
+    { id: 'find', icon: 'findDoc', title: 'tools.find', text: 'home.toolFind', tint: '#0a84ff' },
     { id: 'repair', icon: 'wrench', title: 'tools.repair', text: 'home.toolRepair', tint: '#ff9500' },
     { id: 'convert', icon: 'convert', title: 'tools.convert', text: 'home.toolConvert', tint: '#30b0c7' },
     { id: 'test', icon: 'test', title: 'tools.test', text: 'home.toolTest', tint: '#34c759' },
@@ -22,6 +24,26 @@
   ];
 
   const err = $derived(archive.error);
+
+  // recents multi-select (Ctrl/Cmd or Shift) → batch extraction
+  const picked = new SvelteSet<string>();
+  let anchor = -1;
+  function clickRecent(e: MouseEvent, i: number, path: string) {
+    if (e.shiftKey && anchor >= 0) {
+      const [lo, hi] = anchor < i ? [anchor, i] : [i, anchor];
+      picked.clear();
+      recents.list.slice(lo, hi + 1).forEach((r) => picked.add(r.path));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      if (picked.has(path)) picked.delete(path);
+      else picked.add(path);
+      anchor = i;
+      return;
+    }
+    picked.clear();
+    void openArchive(path);
+  }
   const shortDir = (p: string) => {
     const d = hostDirname(p);
     const parts = d.split(/[\\/]/).filter(Boolean);
@@ -99,7 +121,15 @@
       <section class="recents" aria-labelledby="recents-h">
         <div class="sec-head">
           <h2 id="recents-h">{t('home.recents')}</h2>
-          {#if recents.list.length}
+          {#if picked.size > 1}
+            <span class="picked">
+              <span>{t('home.selectedRecents', { count: picked.size })}</span>
+              <button type="button" class="btn sm" onclick={() => picked.clear()}>{t('common.cancel')}</button>
+              <button type="button" class="btn sm primary" onclick={() => offerBatch([...picked])}>
+                <Icon name="extract" size={13} stroke={1.8} />{t('home.extractSelected')}
+              </button>
+            </span>
+          {:else if recents.list.length}
             <button type="button" class="btn plain sm" onclick={() => recents.clear()}>{t('home.clearRecents')}</button>
           {/if}
         </div>
@@ -117,10 +147,10 @@
               <span role="columnheader" class="c-size">{t('home.colSize')}</span>
               <span role="columnheader" class="c-date">{t('home.colDate')}</span>
             </div>
-            {#each recents.list as r (r.path)}
-              <button type="button" class="r" role="row" onclick={() => openArchive(r.path)} title={r.path}>
+            {#each recents.list as r, i (r.path)}
+              <button type="button" class="r" class:picked-row={picked.has(r.path)} role="row" aria-selected={picked.has(r.path)} onclick={(e) => clickRecent(e, i, r.path)} title={r.path}>
                 <span role="cell" class="c-name">
-                  <FileIcon kind="archive" size={20} />
+                  <FileIcon kind="archive" size={20} ext={extension(r.path)} />
                   <span class="truncate">{hostBasename(r.path)}</span>
                   <span class="fmt" style:--tint={FORMAT_TINT[r.format]}>{FORMAT_LABEL[r.format]}</span>
                 </span>
@@ -480,6 +510,20 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
+  }
+  .tool-grid .tool:first-child {
+    grid-column: 1 / -1;
+  }
+  .picked {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+  }
+  button.r.picked-row,
+  button.r.picked-row:nth-child(odd) {
+    background: var(--accent-tint-2);
   }
   .tool {
     display: grid;

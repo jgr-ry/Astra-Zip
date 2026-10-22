@@ -1,8 +1,8 @@
 // Top-level view state: which screen, sheets, dialogs and overlays are showing.
-import type { PathInfo, Format } from '../api';
+import type { PathInfo, Format, BatchItem, ScanReport } from '../api';
 
-export type ToolId = 'repair' | 'convert' | 'test' | 'checksums' | 'split' | 'benchmark';
-export type SettingsPane = 'general' | 'compression' | 'extraction' | 'integration' | 'advanced' | 'about';
+export type ToolId = 'find' | 'repair' | 'convert' | 'test' | 'checksums' | 'split' | 'benchmark';
+export type SettingsPane = 'general' | 'compression' | 'extraction' | 'passwords' | 'integration' | 'advanced' | 'about';
 export type View = 'home' | 'browser' | 'tool' | 'settings' | 'standalone';
 
 export interface ExtractSheetState {
@@ -19,7 +19,20 @@ export interface CompressSheetState {
   output?: string;
   format?: Format;
 }
-export type Sheet = ExtractSheetState | CompressSheetState;
+export interface BatchSheetState {
+  type: 'batch';
+  paths: string[];
+}
+export interface BatchResultSheetState {
+  type: 'batchResult';
+  items: BatchItem[];
+}
+export interface ScanSheetState {
+  type: 'scan';
+  name: string;
+  report: ScanReport;
+}
+export type Sheet = ExtractSheetState | CompressSheetState | BatchSheetState | BatchResultSheetState | ScanSheetState;
 
 export interface ConfirmState {
   title: string;

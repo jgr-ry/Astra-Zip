@@ -137,11 +137,29 @@ mod win {
             return ShellStatus { supported: true, context_menu: false, associations: Vec::new() };
         };
         let context_menu = c.open_subkey(format!(r"*\shell\{MENU}")).is_ok();
-        let associations = REGISTERABLE.iter().copied().filter(|f| c.open_subkey(format!("AstraZip.{}", extensions(*f)[0])).is_ok()).collect();
+        let mut associations: Vec<Format> = REGISTERABLE.iter().copied().filter(|f| c.open_subkey(format!("AstraZip.{}", extensions(*f)[0])).is_ok()).collect();
+        // .gz serves both "GZ" and "TAR.GZ" (and so on): report both.
+        for (single, tar) in [(Format::Gz, Format::TarGz), (Format::Xz, Format::TarXz), (Format::Bz2, Format::TarBz2), (Format::Zst, Format::TarZst)] {
+            if associations.contains(&single) {
+                associations.push(tar);
+            }
+        }
         ShellStatus { supported: true, context_menu, associations }
     }
 
     pub fn set(context_menu: bool, associations: &[Format]) -> Result<ShellStatus, String> {
+        // "TAR.GZ" and "GZ" share the .gz/.tgz extensions.
+        let associations: Vec<Format> = associations
+            .iter()
+            .map(|f| match f {
+                Format::TarGz => Format::Gz,
+                Format::TarXz => Format::Xz,
+                Format::TarBz2 => Format::Bz2,
+                Format::TarZst => Format::Zst,
+                other => *other,
+            })
+            .collect();
+        let associations = associations.as_slice();
         let c = classes().map_err(|e| e.to_string())?;
         let exe = exe();
         let exe_s = exe.to_string_lossy().into_owned();

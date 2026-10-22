@@ -1,12 +1,17 @@
 <script lang="ts">
   import type { FileKind } from '../util/filetypes';
 
+  import { archiveIconIdFromExt, archiveIconUrl } from './archiveIcons';
+
   let {
     kind,
     size = 18,
     ext = '',
     locked = false,
-  }: { kind: FileKind; size?: number; ext?: string; locked?: boolean } = $props();
+    sfx = false,
+  }: { kind: FileKind; size?: number; ext?: string; locked?: boolean; sfx?: boolean } = $props();
+
+  const archiveId = $derived(kind === 'archive' || (sfx && ext === 'exe') ? archiveIconIdFromExt(ext, { sfx }) : null);
 
   const uid = $props.id();
   const big = $derived(size >= 40);
@@ -31,6 +36,17 @@
   const tint = $derived(TINT[kind]);
 </script>
 
+{#if archiveId}
+  <span class="arc-icon" style:width="{size}px" style:height="{size}px" aria-hidden="true">
+    <img src={archiveIconUrl(archiveId, size)} alt="" width={size} height={size} draggable="false" />
+    {#if locked}
+      <svg class="lock-badge" viewBox="0 0 20 20" width={Math.max(9, size * 0.38)} height={Math.max(9, size * 0.38)}>
+        <circle cx="10" cy="10" r="10" fill="#ffffff" stroke="rgba(0,0,0,.18)" stroke-width="1" />
+        <path d="M6.4 9.3V7.8a3.6 3.6 0 0 1 7.2 0v1.5h.3a1.6 1.6 0 0 1 1.6 1.6v4.3a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6v-4.3a1.6 1.6 0 0 1 1.6-1.6Zm2.1 0h3V7.8a1.5 1.5 0 0 0-3 0Z" fill="#e6a100" />
+      </svg>
+    {/if}
+  </span>
+{:else}
 <svg
   class="file-icon"
   width={size}
@@ -190,8 +206,25 @@
     </g>
   {/if}
 </svg>
+{/if}
 
 <style>
+  .arc-icon {
+    position: relative;
+    flex: none;
+    display: block;
+  }
+  .arc-icon img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    -webkit-user-drag: none;
+  }
+  .lock-badge {
+    position: absolute;
+    right: -2%;
+    bottom: 2%;
+  }
   .file-icon {
     flex: none;
     display: block;

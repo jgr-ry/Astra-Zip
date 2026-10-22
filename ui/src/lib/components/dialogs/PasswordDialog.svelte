@@ -6,6 +6,7 @@
   import { ui } from '../../stores/ui.svelte';
   import { t } from '../../i18n/index.svelte';
   import { toAzError } from '../../api';
+  import { passwords } from '../../stores/passwords.svelte';
 
   const p = $derived(ui.passwordDialog!);
   let value = $state('');
@@ -13,6 +14,7 @@
   let wrong = $state(false);
   let shake = $state(0);
   let busy = $state(false);
+  let remember = $state(false);
 
   // demo hook: show the wrong-password state straight away
   $effect(() => {
@@ -27,6 +29,7 @@
     busy = true;
     try {
       await p.attempt(value);
+      if (remember && passwords.supported) void passwords.add(value);
       p.resolve(true);
     } catch (e) {
       const err = toAzError(e);
@@ -65,7 +68,12 @@
         oninput={() => (wrong = false)}
       />
       <div class="msg" aria-live="assertive">{wrong ? t('password.wrong') : ''}</div>
-      <Checkbox bind:checked={reveal}>{t('password.show')}</Checkbox>
+      <div class="checks">
+        <Checkbox bind:checked={reveal}>{t('password.show')}</Checkbox>
+        {#if passwords.supported}
+          <Checkbox bind:checked={remember}>{t('password.remember')}</Checkbox>
+        {/if}
+      </div>
     </div>
     <div class="buttons">
       <button type="button" class="btn lg" onclick={() => p.resolve(false)}>{t('common.cancel')}</button>
@@ -114,6 +122,11 @@
     min-height: 16px;
     color: var(--danger);
     font-size: var(--fs-sm);
+  }
+  .checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
   }
   .buttons {
     display: flex;

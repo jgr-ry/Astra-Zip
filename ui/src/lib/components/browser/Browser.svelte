@@ -11,9 +11,9 @@
   import { settings } from '../../stores/settings.svelte';
   import { menu, shortcut } from '../../stores/menu.svelte';
   import { i18n, t } from '../../i18n/index.svelte';
-  import { hostBasename, segments } from '../../util/tree';
+  import { extension, hostBasename, segments } from '../../util/tree';
   import { savings } from '../../util/format';
-  import { pickAndAdd, testCurrent } from '../../stores/actions';
+  import { archiveChain, backToParent, closeNested, pickAndAdd, testCurrent } from '../../stores/actions';
   import {
     createFolder,
     deleteSelection,
@@ -31,7 +31,9 @@
   let gridCols = $state(1);
 
   const a = $derived(archive.opened);
-  const name = $derived(a ? hostBasename(a.info.path) : '');
+  const chain = $derived(a ? archiveChain() : []);
+  const nested = $derived(archive.parents.length > 0);
+  const name = $derived(a ? (chain.at(-1) ?? hostBasename(a.info.path)) : '');
   const title = $derived(archive.folder ? archive.folder.split('/').pop()! : name || (archive.loading ?? ''));
   const ro = $derived(readOnlyHint());
   const hasSel = $derived(archive.selection.size > 0);
@@ -119,7 +121,8 @@
         break;
       case 'Backspace':
         e.preventDefault();
-        archive.up();
+        if (!archive.folder && nested) closeNested();
+        else archive.up();
         break;
       case 'Enter':
         e.preventDefault();
@@ -192,7 +195,23 @@
     </div>
     <div class="title" data-tauri-drag-region>
       <h1 class="truncate" data-tauri-drag-region>{title}</h1>
-      {#if a && !archive.folder}
+      {#if nested}
+        <nav class="chain" aria-label={t('sidebar.archive')}>
+          {#each chain as c, i (i)}
+            {#if i > 0}<Icon name="chevronRight" size={9} stroke={2.2} class="chain-sep" />{/if}
+            {#if i < chain.length - 1}
+              <button type="button" class="chain-link" title={t('browser.parentArchive', { name: c })} onclick={() => backToParent(i)}>
+                <FileIcon kind="archive" size={12} ext={extension(c)} /><span class="truncate">{c}</span>
+              </button>
+            {:else}
+              <span class="chain-cur"><FileIcon kind="archive" size={12} ext={extension(c)} /><span class="truncate">{c}</span></span>
+              <button type="button" class="chain-close" title={t('browser.parentArchive', { name: chain[i - 1] })} aria-label={t('browser.parentArchive', { name: chain[i - 1] })} onclick={closeNested}>
+                <Icon name="close" size={9} stroke={2.2} />
+              </button>
+            {/if}
+          {/each}
+        </nav>
+      {:else if a && !archive.folder}
         <span class="sub truncate" data-tauri-drag-region>
           {i18n.size(a.info.archiveSize)}
           {#if ro}<span class="ro" title={ro}><Icon name="lock" size={10} stroke={1.8} />{t('browser.readOnlyBadge')}</span>{/if}
@@ -353,8 +372,19 @@
 
   <footer class="footer">
     <nav class="pathbar" aria-label={t('browser.pathBar')}>
+      {#each archive.parents as p, i (i)}
+        <button type="button" class="crumb" onclick={() => backToParent(i)} title={t('browser.parentArchive', { name: chain[i] })}>
+          <FileIcon kind="archive" size={14} ext={extension(chain[i])} />
+          <span class="truncate">{chain[i]}</span>
+        </button>
+        {#each segments(p.childPath).slice(0, -1) as s (s.path)}
+          <Icon name="chevronRight" size={10} stroke={2} class="chev" />
+          <span class="crumb ghost"><FileIcon kind="folder" size={14} /><span class="truncate">{s.name}</span></span>
+        {/each}
+        <Icon name="chevronRight" size={10} stroke={2} class="chev" />
+      {/each}
       <button type="button" class="crumb" class:current={!archive.folder} onclick={() => archive.navigate('')}>
-        <FileIcon kind="archive" size={14} />
+        <FileIcon kind="archive" size={14} ext={extension(name)} />
         <span class="truncate">{name}</span>
       </button>
       {#each segments(archive.folder) as s (s.path)}
@@ -413,6 +443,64 @@
     font-size: var(--fs-xs);
     font-weight: 600;
     vertical-align: 1px;
+  }
+  .chain {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    margin-top: 1px;
+  }
+  .chain :global(.chain-sep) {
+    color: var(--text-3);
+    flex: none;
+  }
+  .chain-link,
+  .chain-cur {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 220px;
+    height: 17px;
+    padding: 0 6px 0 4px;
+    border: 0;
+    border-radius: 5px;
+    font-size: var(--fs-sm);
+  }
+  .chain-cur {
+    flex: none;
+  }
+  .chain-link {
+    flex: 0 1 auto;
+    min-width: 30px;
+    background: var(--fill);
+    color: var(--text-2);
+  }
+  .chain-link:hover {
+    background: var(--fill-2);
+    color: var(--text);
+  }
+  .chain-cur {
+    background: var(--accent-tint);
+    color: var(--accent-text);
+    font-weight: 550;
+    border-radius: 5px 0 0 5px;
+    padding-right: 4px;
+  }
+  .chain-close {
+    display: grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    margin-left: -3px;
+    border: 0;
+    border-radius: 0 5px 5px 0;
+    background: var(--accent-tint);
+    color: var(--accent-text);
+  }
+  .chain-close:hover {
+    background: var(--accent-tint-2);
   }
   .tools {
     display: flex;
@@ -625,6 +713,9 @@
   .crumb:hover {
     background: var(--fill-2);
     color: var(--text);
+  }
+  .crumb.ghost {
+    pointer-events: none;
   }
   .crumb.current {
     color: var(--text);

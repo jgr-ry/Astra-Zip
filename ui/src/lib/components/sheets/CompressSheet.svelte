@@ -40,6 +40,7 @@
   let smartStore = $state(settings.value.smartStore);
   let deleteSources = $state(false);
   let comment = $state('');
+  let sfx = $state(false);
   let busy = $state(false);
 
   // name + location
@@ -78,12 +79,14 @@
     if (!single && isSingleFileFormat(format)) format = 'zip';
   });
 
-  const output = $derived(hostJoin(location, baseName.trim() + FORMAT_EXT[format]));
+  const isSfx = $derived(sfx && format === 'zip');
+  const outExt = $derived(isSfx ? '.exe' : FORMAT_EXT[format]);
+  const output = $derived(hostJoin(location, baseName.trim() + outExt));
   const totalSize = $derived(sources.reduce((s, x) => s + x.size, 0));
   const isZip = $derived(format === 'zip');
   const is7z = $derived(format === 'sevenZ');
-  const supportsPassword = $derived(isZip || is7z);
-  const supportsSplit = $derived(!isSingleFileFormat(format));
+  const supportsPassword = $derived((isZip || is7z) && !isSfx);
+  const supportsSplit = $derived(!isSingleFileFormat(format) && !isSfx);
   const strength = $derived(passwordStrength(password));
   const mismatch = $derived(password !== '' && confirm !== '' && password !== confirm);
   const valid = $derived(
@@ -139,6 +142,8 @@
       deleteSources,
       rootFolder: null,
       overwrite: false,
+      sfx: isSfx,
+      sfxStub: null,
     };
     ui.sheet = null;
     await compress(opts);
@@ -169,7 +174,7 @@
         <label class="lbl" for="c-name">{t('compress.name')}</label>
         <div class="name-field">
           <input id="c-name" class="field" bind:value={baseName} spellcheck="false" class:invalid={!baseName.trim()} />
-          <span class="ext">{FORMAT_EXT[format]}</span>
+          <span class="ext" class:exe={isSfx}>{outExt}</span>
         </div>
       </div>
       <div class="grp">
@@ -242,6 +247,17 @@
       <p class="hint">{t(`compress.levelHint.${level}` as MessageKey)}</p>
     </div>
 
+    {#if isZip}
+      <div class="sfx" class:on={isSfx}>
+        <span class="sfx-ico" aria-hidden="true"><FileIcon kind="exe" size={30} ext="exe" sfx /></span>
+        <span class="sfx-text">
+          <strong>{t('compress.sfx')}</strong>
+          <small>{t('compress.sfxHint')}</small>
+        </span>
+        <Toggle bind:checked={sfx} label={t('compress.sfx')} />
+      </div>
+    {/if}
+
     {#if isZip && level !== 'store'}
       <div class="grp">
         <span class="lbl">{t('compress.method')}</span>
@@ -257,7 +273,15 @@
     {/if}
 
     <!-- security -->
-    {#if supportsPassword}
+    {#if isSfx}
+      <div class="grp">
+        <span class="lbl">{t('compress.security')}</span>
+        <div class="group">
+          <div class="row note"><Icon name="lock" size={14} /><small>{t('compress.sfxNoPassword')}</small></div>
+          <div class="row note"><Icon name="scissors" size={14} /><small>{t('compress.sfxNoSplit')}</small></div>
+        </div>
+      </div>
+    {:else if supportsPassword}
       <div class="grp">
         <span class="lbl">{t('compress.security')}</span>
         <div class="group">
@@ -377,7 +401,7 @@
 
   {#snippet footer()}
     <span class="summary">
-      <FileIcon kind="archive" size={18} />
+      <FileIcon kind="archive" size={18} ext={outExt.slice(1)} sfx={isSfx} />
       <span class="truncate">
         {t('compress.summary', { items: t('common.items', { count: sources.length }), size: i18n.size(totalSize) })}
       </span>
@@ -430,6 +454,42 @@
     flex: 1;
     padding-right: 64px;
     min-width: 0;
+  }
+  .ext.exe {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  .sfx {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--bg-group);
+    box-shadow: 0 0 0 var(--hair) var(--sep-strong);
+    transition:
+      box-shadow var(--dur-1),
+      background var(--dur-1);
+  }
+  .sfx.on {
+    background: color-mix(in srgb, var(--accent) 6%, var(--bg-group));
+    box-shadow: 0 0 0 1.5px var(--accent);
+  }
+  .sfx-ico {
+    display: grid;
+    flex: none;
+  }
+  .sfx-text {
+    flex: 1;
+    display: grid;
+    min-width: 0;
+  }
+  .sfx-text strong {
+    font-weight: 600;
+  }
+  .sfx-text small {
+    color: var(--text-2);
+    font-size: var(--fs-sm);
   }
   .ext {
     position: absolute;

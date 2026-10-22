@@ -64,7 +64,7 @@ pub fn pick_folder(title: &str) -> Option<PathBuf> {
         let t = wide(title);
         let mut bi: BROWSEINFOW = std::mem::zeroed();
         bi.lpszTitle = t.as_ptr();
-        bi.ulFlags = (BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE) as u32;
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
         let pidl = SHBrowseForFolderW(&bi);
         if pidl.is_null() {
             return None;

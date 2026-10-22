@@ -10,7 +10,7 @@
   import { t } from '../../i18n/index.svelte';
   import { api, type Overwrite } from '../../api';
   import { defaultDest, destinations, extract } from '../../stores/actions';
-  import { hostBasename, hostJoin, stripArchiveExt } from '../../util/tree';
+  import { extension, hostBasename, hostJoin, stripArchiveExt } from '../../util/tree';
 
   let { state: st }: { state: ExtractSheetState } = $props();
 
@@ -25,7 +25,9 @@
   let overwrite = $state<Overwrite>(settings.value.overwrite);
   let flatten = $state(false);
   let openAfter = $state(settings.value.afterExtract === 'openFolder');
+  let deleteAfter = $state(false);
   let busy = $state(false);
+  const canDelete = $derived(what === 'all' && !archive.parents.length);
 
   // predicted final folder (the engine decides with smartDestination; this is only a preview)
   const singleTop = $derived((archive.tree?.root.children.length ?? 0) === 1 && archive.tree?.root.children[0].isDir);
@@ -54,6 +56,7 @@
       flatten,
       overwrite,
       openAfter,
+      deleteAfter: canDelete && deleteAfter,
     };
     ui.sheet = null;
     await extract(req);
@@ -61,7 +64,7 @@
 </script>
 
 <Sheet title={t('extract.title', { name })} subtitle={a.info.path} width={560} onclose={() => (ui.sheet = null)}>
-  {#snippet icon()}<FileIcon kind="archive" size={40} />{/snippet}
+  {#snippet icon()}<FileIcon kind="archive" size={40} ext={extension(name)} />{/snippet}
 
   <form
     class="form"
@@ -135,6 +138,17 @@
         <span class="label">{t('extract.openAfter')}</span>
         <Toggle bind:checked={openAfter} label={t('extract.openAfter')} />
       </div>
+      {#if canDelete}
+        <div class="row" class:warn={deleteAfter}>
+          <span class="label">
+            {t('extract.deleteAfter')}
+            <small class:warn-text={deleteAfter}>
+              {#if deleteAfter}<Icon name="warning" size={12} />{/if}{t('extract.deleteAfterHint')}
+            </small>
+          </span>
+          <Toggle bind:checked={deleteAfter} label={t('extract.deleteAfter')} />
+        </div>
+      {/if}
     </div>
   </form>
 
@@ -207,5 +221,14 @@
   }
   .spacer {
     flex: 1;
+  }
+  .row.warn {
+    background: color-mix(in srgb, var(--orange) 8%, transparent);
+  }
+  .warn-text {
+    display: flex !important;
+    align-items: center;
+    gap: 4px;
+    color: var(--warning-text) !important;
   }
 </style>

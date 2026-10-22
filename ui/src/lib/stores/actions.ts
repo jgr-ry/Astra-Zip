@@ -3,6 +3,8 @@ import {
   api,
   toAzError,
   type AzError,
+  type BatchItem,
+  type ScanReport,
   type CreateOptions,
   type CreateReport,
   type EditOp,
@@ -21,7 +23,9 @@ import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { recents } from './recents.svelte';
 import { i18n, t } from '../i18n/index.svelte';
-import { hostBasename, hostDirname, joinPath, minimalSelection } from '../util/tree';
+import { hostBasename, hostDirname, joinPath, minimalSelection, stripArchiveExt, type Node } from '../util/tree';
+import { buildReport, reportFormatFromPath } from '../util/report';
+import { archiveIconId } from '../icons/archiveIcons';
 import { ARCHIVE_EXTENSIONS } from '../util/filetypes';
 
 export const ARCHIVE_FILTER = () => [
@@ -90,6 +94,10 @@ export async function pickAndOpen() {
 }
 
 export async function closeArchive() {
+  if (archive.parents.length) {
+    closeNested();
+    return;
+  }
   const a = archive.opened;
   archive.clear();
   ui.inspector = false;
@@ -105,6 +113,12 @@ export async function openRecent(r: RecentArchive) {
 async function ensurePassword(): Promise<boolean> {
   const a = archive.opened;
   if (!a) return false;
+  // saved passwords first: continue silently when one of them works
+  const viaSaved = await api.trySavedPasswords(a.id).catch(() => null);
+  if (viaSaved) {
+    archive.setOpened(viaSaved, settings.value.showHidden, true);
+    return true;
+  }
   return ui.askPassword(hostBasename(a.info.path), async (pw) => {
     const refreshed = await api.setPassword(a.id, pw);
     archive.password = pw;
@@ -152,6 +166,8 @@ export interface ExtractRequest {
   flatten: boolean;
   overwrite: ExtractOptions['overwrite'];
   openAfter: boolean;
+  /** delete the archive (and volumes) after a clean extraction of everything */
+  deleteAfter?: boolean;
 }
 
 export async function extract(req: ExtractRequest): Promise<ExtractReport | null> {
@@ -172,12 +188,24 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
       keepBroken: false,
       threads: settings.value.threads,
     };
-    const report = await withPassword(() => jobs.run<ExtractReport>(() => api.extract(a.id, options), 'extract', name));
+    const deleteAfter = !!req.deleteAfter && selection.length === 0 && !archive.parents.length;
+    const report = await withPassword(() =>
+      jobs.run<ExtractReport>(() => api.extract(a.id, options, deleteAfter), 'extract', name),
+    );
     const target = report?.dest ?? dest;
-    toasts.success(t('toast.extracted', { time: i18n.duration(lastElapsed(report)) }), {
-      label: t('common.showInFolder'),
-      run: () => void api.revealPath(target),
-    });
+    if (deleteAfter) {
+      // the engine deleted and closed the archive
+      archive.clear();
+      ui.inspector = false;
+      ui.view = 'home';
+      void recents.refresh();
+      toasts.success(t('extract.deletedToast', { name }), { label: t('common.showInFolder'), run: () => void api.revealPath(target) });
+    } else {
+      toasts.success(t('toast.extracted', { time: i18n.duration(lastElapsed(report)) }), {
+        label: t('common.showInFolder'),
+        run: () => void api.revealPath(target),
+      });
+    }
     if (req.openAfter) void api.openPath(target);
     return report;
   } catch (e) {
@@ -399,6 +427,10 @@ export async function handleDrop(paths: string[]) {
     await openArchive(info[0].path);
     return;
   }
+  if (info.length > 1 && info.every((i) => i.isArchive)) {
+    offerBatch(info.map((i) => i.path));
+    return;
+  }
   ui.sheet = { type: 'compress', sources: info.length ? info : paths.map((p) => ({ path: p, name: hostBasename(p), isDir: false, size: 0, isArchive: false })) };
 }
 
@@ -430,6 +462,10 @@ export async function handleStartup(req: StartupRequest) {
     case 'extractHere':
     case 'extractSmart':
       if (!first) return;
+      if (req.paths.length > 1) {
+        await batchStartup(req.paths, req.action === 'extractSmart', req.standalone);
+        return;
+      }
       await standaloneExtract(req.paths, req.action === 'extractSmart', req.standalone);
       return;
   }
@@ -512,6 +548,23 @@ async function standaloneExtract(paths: string[], smart: boolean, standalone: bo
   finishStandalone(standalone, allOk);
 }
 
+/** Several archives from Explorer: one batch job, each next to itself. */
+async function batchStartup(paths: string[], smart: boolean, standalone: boolean) {
+  if (standalone) {
+    ui.view = 'standalone';
+    void api.window.setCompact(true);
+  }
+  const items = await extractBatch(paths, null, smart, { silent: standalone });
+  const ok = !!items && items.every((i) => !i.error);
+  if (standalone && !ok && items) {
+    void api.window.setCompact(false);
+    ui.view = 'home';
+    ui.sheet = { type: 'batchResult', items };
+    return;
+  }
+  finishStandalone(standalone, ok);
+}
+
 async function standaloneCompress(paths: string[]) {
   ui.view = 'standalone';
   void api.window.setCompact(true);
@@ -536,6 +589,8 @@ async function standaloneCompress(paths: string[]) {
       deleteSources: false,
       rootFolder: null,
       overwrite: false,
+      sfx: false,
+      sfxStub: null,
     });
     ok = !!report;
   } catch (e) {
@@ -552,5 +607,171 @@ function finishStandalone(standalone: boolean, ok: boolean) {
     // keep the window open so the error can be read; switch back to a normal window
     void api.window.setCompact(false);
     ui.view = 'home';
+  }
+}
+
+// ───────── archives inside archives ─────────
+
+export function isArchiveName(name: string): boolean {
+  return archiveIconId(name) !== null && !/\.(z\d{2})$/i.test(name);
+}
+
+/** Opens an entry that is itself an archive, keeping the current archive as its parent. */
+export async function openNested(node: Node) {
+  const a = archive.opened;
+  if (!a || node.isDir) return;
+  const showHidden = settings.value.showHidden;
+  archive.loading = node.name;
+  try {
+    const [tmp] = await withPassword(() => api.extractToTemp(a.id, [node.path]));
+    if (!tmp) throw { kind: 'io', message: node.name } satisfies AzError;
+    let child: OpenedArchive;
+    try {
+      child = await api.openArchive(tmp);
+    } catch (e) {
+      const err = toAzError(e);
+      if (err.kind !== 'passwordRequired') throw err;
+      let r: OpenedArchive | null = null;
+      const ok = await ui.askPassword(node.name, async (pw) => {
+        r = await api.openArchive(tmp, pw);
+      });
+      if (!ok || !r) return;
+      child = r;
+    }
+    archive.pushNested(child, node.path, showHidden);
+    ui.inspector = false;
+  } catch (e) {
+    reportError(e, t('errors.openFailed', { name: node.name }));
+  } finally {
+    archive.loading = null;
+  }
+}
+
+/** Closes the nested archive and returns to its parent. */
+export function closeNested() {
+  const child = archive.popNested(settings.value.showHidden);
+  if (child) void api.closeArchive(child.id).catch(() => {});
+}
+
+/** Go back to a given ancestor (index into archive.parents). */
+export function backToParent(index: number) {
+  while (archive.parents.length > index) closeNested();
+}
+
+/** Display names of the chain: ["Proyecto.zip", "drivers.zip"]. */
+export function archiveChain(): string[] {
+  const out: string[] = [];
+  archive.parents.forEach((p, i) => out.push(i === 0 ? hostBasename(p.opened.info.path) : archive.parents[i - 1].childPath.split('/').pop()!));
+  if (archive.opened) out.push(archive.parents.length ? archive.parents.at(-1)!.childPath.split('/').pop()! : hostBasename(archive.opened.info.path));
+  return out;
+}
+
+// ───────── drag out to Explorer ─────────
+
+const DRAG_ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAU0lEQVR4nO3OMQ0AIBDAQPybBgkMlXQ2c3K27+zDrNzMOgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgP8BWwIBMI7CP2gAAAAASUVORK5CYII=';
+
+/** Drags the selected entries out of the window as real files. */
+export async function dragOut(paths: string[]) {
+  const a = archive.opened;
+  if (!a || !paths.length) return;
+  const sel = minimalSelection(paths);
+  if (api.isMock) {
+    toasts.info(t('browser.dragOutMock', { count: sel.length }));
+    return;
+  }
+  try {
+    const files = await withPassword(() => api.extractToTemp(a.id, sel));
+    if (files.length) await api.startDrag(files, DRAG_ICON);
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+// ───────── antivirus ─────────
+
+export async function scanCurrent() {
+  const a = archive.opened;
+  if (!a) return;
+  const name = archiveName();
+  try {
+    const report = await withPassword(() => jobs.run<ScanReport>(() => api.scanArchive(a.id), 'scan', name));
+    ui.sheet = { type: 'scan', name, report };
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+  }
+}
+
+// ───────── export list ─────────
+
+export async function exportList() {
+  const a = archive.opened;
+  if (!a) return;
+  const name = archiveName();
+  const base = stripArchiveExt(name);
+  const dir = hostDirname(a.info.path) || settings.sys.documents || '';
+  const sep = dir.includes('\\') ? '\\' : '/';
+  const path = await api.pickSave({
+    title: t('browser.exportList').replace('…', ''),
+    defaultPath: dir ? `${dir}${sep}${base}.html` : `${base}.html`,
+    filters: [
+      { name: t('export.html'), extensions: ['html'] },
+      { name: t('export.csv'), extensions: ['csv'] },
+      { name: t('export.txt'), extensions: ['txt'] },
+    ],
+  });
+  if (!path) return;
+  const content = buildReport(reportFormatFromPath(path), {
+    info: a.info,
+    archiveName: name,
+    entries: a.entries,
+    locale: i18n.locale,
+    now: Math.floor(Date.now() / 1000),
+    labels: {
+      title: t('export.title'),
+      generated: t('export.generated'),
+      name: t('browser.col.name'),
+      path: t('inspector.path'),
+      size: t('browser.col.size'),
+      packed: t('browser.col.packed'),
+      ratio: t('browser.col.ratio'),
+      modified: t('browser.col.modified'),
+      method: t('browser.col.method'),
+      crc: t('inspector.crc'),
+      encrypted: t('browser.col.encrypted'),
+      yes: t('common.yes'),
+      no: t('common.no'),
+      files: t('export.files'),
+      totals: t('export.totals'),
+      savings: t('export.savings'),
+      format: t('export.format'),
+    },
+  });
+  try {
+    await api.writeTextFile(path, content);
+    toasts.success(t('export.saved', { name: hostBasename(path) }), { label: t('common.open'), run: () => void api.openPath(path) });
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+  }
+}
+
+// ───────── batch extraction ─────────
+
+export function offerBatch(paths: string[]) {
+  ui.sheet = { type: 'batch', paths };
+}
+
+export async function extractBatch(paths: string[], dest: string | null, smart: boolean, opts: { silent?: boolean } = {}): Promise<BatchItem[] | null> {
+  try {
+    const items = await jobs.run<BatchItem[]>(
+      () => api.extractFiles(paths, dest, smart),
+      'extract',
+      paths.length === 1 ? hostBasename(paths[0]) : t('batch.title', { count: paths.length }).replace(/^\S+\s/, ''),
+    );
+    if (!opts.silent) ui.sheet = { type: 'batchResult', items };
+    return items;
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+    return null;
   }
 }

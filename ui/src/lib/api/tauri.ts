@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
+import { startDrag as pluginStartDrag } from '@crabnebula/tauri-plugin-drag';
 import {
   toAzError,
   type Backend,
@@ -35,7 +36,24 @@ export function createTauriBackend(): Backend {
     closeArchive: (id) => call('closeArchive', { id }),
     setPassword: (id, password) => call('setPassword', { id, password }),
     reloadArchive: (id) => call('reloadArchive', { id }),
-    extract: (id, options) => call('extract', { id, options }),
+    extract: (id, options, deleteAfter) => call('extract', { id, options, deleteAfter: deleteAfter ?? false }),
+    extractFiles: (paths, dest, smart) => call('extractFiles', { paths, dest, smart }),
+    scanArchive: (id) => call('scanArchive', { id }),
+    findInArchives: (root, pattern, recursive) => call('findInArchives', { root, pattern, recursive }),
+    extractToTemp: (id, paths) => call('extractToTemp', { id, paths }),
+    writeTextFile: (path, contents) => call('writeTextFile', { path, contents }),
+    savedPasswords: () => call('savedPasswords'),
+    setSavedPasswords: (passwords) => call('setSavedPasswords', { passwords }),
+    trySavedPasswords: (id) => call('trySavedPasswords', { id }),
+    async startDrag(paths, _icon) {
+      try {
+        // The plugin wants the preview as an image file on disk; the shell provides one.
+        const icon = await call<string>('dragIcon');
+        await pluginStartDrag({ item: paths, icon, mode: 'copy' });
+      } catch (e) {
+        throw toAzError(e);
+      }
+    },
     smartDestination: (id, parent) => call('smartDestination', { id, parent }),
     testArchive: (id) => call('testArchive', { id }),
     createArchive: (options) => call('createArchive', { options }),

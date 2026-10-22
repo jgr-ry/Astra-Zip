@@ -5,7 +5,8 @@ import { archive } from './stores/archive.svelte';
 import { ui } from './stores/ui.svelte';
 import { settings } from './stores/settings.svelte';
 import { jobs } from './stores/jobs.svelte';
-import { extract, openArchive, startCompress, handleStartup } from './stores/actions';
+import { extract, openArchive, startCompress, handleStartup, scanCurrent, openNested, offerBatch, extractBatch, exportList } from './stores/actions';
+import { moreMenu } from './components/browser/browserActions';
 
 export const DEMO_STATES = [
   'home',
@@ -34,6 +35,18 @@ export const DEMO_STATES = [
   'benchmark',
   'standalone',
   'readonly',
+  'sfx',
+  'scan-clean',
+  'scan-threats',
+  'scan-unavailable',
+  'find',
+  'nested',
+  'batch',
+  'batch-result',
+  'settings-passwords',
+  'export',
+  'export-menu',
+  'recents-select',
 ] as const;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -157,6 +170,8 @@ export async function runDemo(hash: string) {
           deleteSources: false,
           rootFolder: null,
           overwrite: false,
+          sfx: false,
+          sfxStub: null,
         })
         .then((id) => jobs.track(id, 'compress', 'Fotos Lisboa.7z').catch(() => {}));
       return;
@@ -218,6 +233,68 @@ export async function runDemo(hash: string) {
     case 'benchmark':
       ui.showTool('benchmark');
       return;
+    case 'sfx': {
+      await startCompress([`${MOCK_PATHS.desktop}\\Instalador fotos`]);
+      await wait(250);
+      (document.querySelector('.sfx button[role=switch]') as HTMLElement | null)?.click();
+      return;
+    }
+    case 'scan-clean':
+    case 'scan-threats':
+    case 'scan-unavailable':
+      await openDemo();
+      await scanCurrent();
+      return;
+    case 'find':
+      ui.showTool('find');
+      return;
+    case 'nested': {
+      await openDemo();
+      archive.navigate('Herramientas');
+      const n = archive.tree?.byPath.get('Herramientas/drivers.zip');
+      if (n) await openNested(n);
+      archive.navigate('red');
+      selectByName('intel-wifi-23.60.exe');
+      await wait(30);
+      focusPane();
+      return;
+    }
+    case 'batch':
+      offerBatch(MOCK_PATHS.batch);
+      return;
+    case 'batch-result':
+      await extractBatch(MOCK_PATHS.batch, null, true);
+      return;
+    case 'settings-passwords':
+      ui.showSettings('passwords');
+      return;
+    case 'export-menu': {
+      await openDemo();
+      await wait(60);
+      const btn = document.querySelector('button[aria-haspopup="menu"][aria-label]') as HTMLElement | null;
+      if (btn) moreMenu(btn);
+      return;
+    }
+    case 'export': {
+      await openDemo();
+      await exportList();
+      await wait(50);
+      const html = (globalThis as unknown as { __astraLastWritten?: string }).__astraLastWritten;
+      if (html) {
+        document.open();
+        document.write(html);
+        document.close();
+      }
+      return;
+    }
+    case 'recents-select': {
+      await wait(80);
+      const rows = [...document.querySelectorAll<HTMLElement>('.recents button.r')];
+      rows[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      rows[2]?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      rows[3]?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      return;
+    }
     case 'standalone':
       await handleStartup({ action: 'extractSmart', paths: [MOCK_PATHS.tar], standalone: true });
       return;

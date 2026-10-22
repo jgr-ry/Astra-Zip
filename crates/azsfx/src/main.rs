@@ -59,7 +59,7 @@ fn main() {
                             progress.cancel();
                         }
                         let s = progress.snapshot();
-                        let pm = if s.bytes_total > 0 { (s.bytes_done * 1000 / s.bytes_total) as u32 } else { 0 };
+                        let pm = (s.bytes_done * 1000).checked_div(s.bytes_total).unwrap_or(0) as u32;
                         shared.permille.store(pm.min(1000), Ordering::Relaxed);
                         std::thread::sleep(std::time::Duration::from_millis(80));
                     }
