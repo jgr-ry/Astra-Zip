@@ -1,0 +1,373 @@
+// Exact types of the UI ⇄ engine contract (docs/API.md).
+
+export type ErrorKind =
+  | 'io'
+  | 'passwordRequired'
+  | 'wrongPassword'
+  | 'corrupt'
+  | 'unsupported'
+  | 'notAnArchive'
+  | 'cancelled'
+  | 'unsafePath'
+  | 'other';
+
+export interface AzError {
+  kind: ErrorKind;
+  message: string;
+}
+
+export type Format =
+  | 'zip'
+  | 'sevenZ'
+  | 'rar'
+  | 'tar'
+  | 'tarGz'
+  | 'tarXz'
+  | 'tarBz2'
+  | 'tarZst'
+  | 'gz'
+  | 'xz'
+  | 'bz2'
+  | 'zst';
+export type Level = 'store' | 'fastest' | 'fast' | 'normal' | 'maximum' | 'ultra';
+export type ZipMethod = 'store' | 'deflate' | 'zstd';
+export type Overwrite = 'ask' | 'replace' | 'skip' | 'rename' | 'newer';
+
+export interface Entry {
+  /** stable id inside the open archive */
+  index: number;
+  /** "folder/sub/file.txt" — no leading/trailing "/" */
+  path: string;
+  isDir: boolean;
+  size: number;
+  packed: number | null;
+  /** unix seconds */
+  modified: number | null;
+  crc32: number | null;
+  method: string | null;
+  encrypted: boolean;
+  isSymlink: boolean;
+}
+
+export interface ArchiveInfo {
+  format: Format;
+  path: string;
+  archiveSize: number;
+  files: number;
+  dirs: number;
+  unpacked: number;
+  packed: number;
+  encrypted: boolean;
+  encryptedNames: boolean;
+  solid: boolean;
+  volumes: number;
+  comment: string | null;
+  methods: string[];
+}
+
+export interface OpenedArchive {
+  id: number;
+  info: ArchiveInfo;
+  entries: Entry[];
+  canEdit: boolean;
+}
+
+export interface ProgressSnapshot {
+  bytesTotal: number;
+  bytesDone: number;
+  filesTotal: number;
+  filesDone: number;
+  current: string;
+  phase: string;
+  elapsedMs: number;
+  /** bytes/s */
+  speed: number;
+}
+
+export interface ExtractOptions {
+  dest: string;
+  /** archive paths (files or folders); [] = everything */
+  selection: string[];
+  /** folder being viewed; paths become relative to it */
+  base: string | null;
+  flatten: boolean;
+  overwrite: Overwrite;
+  keepBroken: boolean;
+  /** 0 = auto */
+  threads: number;
+}
+
+export interface CreateOptions {
+  output: string;
+  format: Format;
+  sources: string[];
+  level: Level;
+  zipMethod: ZipMethod;
+  password: string | null;
+  encryptNames: boolean;
+  solid: boolean;
+  threads: number;
+  volumeSize: number | null;
+  comment: string;
+  exclude: string[];
+  smartStore: boolean;
+  deleteSources: boolean;
+  rootFolder: string | null;
+  overwrite: boolean;
+}
+
+export type EditOp =
+  | { op: 'add'; sources: string[]; into: string }
+  | { op: 'delete'; paths: string[] }
+  | { op: 'rename'; from: string; to: string }
+  | { op: 'newFolder'; path: string }
+  | { op: 'comment'; text: string };
+
+export interface Conflict {
+  path: string;
+  archivePath: string;
+  existingSize: number;
+  existingModified: number | null;
+  newSize: number;
+  newModified: number | null;
+}
+export type ConflictChoice = 'replace' | 'skip' | 'rename' | 'cancel';
+
+export interface Preview {
+  kind: 'text' | 'image' | 'binary';
+  mime: string;
+  text: string | null;
+  dataUrl: string | null;
+  hex: string | null;
+  size: number;
+  truncated: boolean;
+}
+
+export type Theme = 'system' | 'light' | 'dark';
+export type Language = 'system' | 'es' | 'en';
+export type Accent = 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'graphite';
+
+export interface Settings {
+  theme: Theme;
+  language: Language;
+  accent: Accent;
+  defaultFormat: Format;
+  defaultLevel: Level;
+  defaultZipMethod: ZipMethod;
+  threads: number;
+  smartStore: boolean;
+  afterExtract: 'nothing' | 'openFolder';
+  overwrite: Overwrite;
+  confirmDelete: boolean;
+  showHidden: boolean;
+}
+
+export type StartupAction =
+  | 'none'
+  | 'open'
+  | 'extractHere'
+  | 'extractSmart'
+  | 'extractTo'
+  | 'compress'
+  | 'compressTo';
+
+export interface StartupRequest {
+  action: StartupAction;
+  paths: string[];
+  /** launched just for this job from Explorer: the window may close itself when done */
+  standalone: boolean;
+}
+
+export interface RecentArchive {
+  path: string;
+  /** unix seconds (assumed, see docs) */
+  openedAt: number;
+  size: number;
+  format: Format;
+}
+
+export interface ShellIntegration {
+  supported: boolean;
+  contextMenu: boolean;
+  associations: Format[];
+}
+
+export interface SystemInfo {
+  os: 'windows' | 'macos' | 'linux';
+  threads: number;
+  version: string;
+  /** Mica / vibrancy active → transparent page background */
+  mica: boolean;
+  home: string | null;
+  desktop: string | null;
+  downloads: string | null;
+  documents: string | null;
+}
+
+export interface PathInfo {
+  path: string;
+  name: string;
+  isDir: boolean;
+  size: number;
+  isArchive: boolean;
+}
+
+export interface HashResult {
+  path: string;
+  size: number;
+  crc32: string;
+  sha256: string;
+  blake3: string;
+  error: string | null;
+}
+
+export interface BenchRow {
+  codec: string;
+  level: string;
+  compressMBs: number;
+  decompressMBs: number;
+  ratio: number;
+}
+export interface BenchResult {
+  threads: number;
+  rows: BenchRow[];
+}
+
+export interface ExtractReport {
+  files: number;
+  dirs: number;
+  bytes: number;
+  skipped: number;
+  warnings: string[];
+  dest: string;
+}
+export interface TestReport {
+  ok: number;
+  bytes: number;
+  failed: { path: string; error: string }[];
+}
+export interface CreateReport {
+  output: string;
+  volumes: string[];
+  files: number;
+  inputBytes: number;
+  outputBytes: number;
+  elapsedMs: number;
+}
+export interface RepairReport {
+  recovered: number;
+  damaged: string[];
+  usedCentralDirectory: boolean;
+  output: string;
+}
+
+// ---- events ----
+export interface JobProgressEvent {
+  jobId: number;
+  progress: ProgressSnapshot;
+}
+export interface JobDoneEvent {
+  jobId: number;
+  result: unknown;
+}
+export interface JobErrorEvent {
+  jobId: number;
+  error: AzError;
+}
+export interface JobConflictEvent {
+  jobId: number;
+  conflict: Conflict;
+}
+
+export interface EventMap {
+  'job://progress': JobProgressEvent;
+  'job://done': JobDoneEvent;
+  'job://error': JobErrorEvent;
+  'job://conflict': JobConflictEvent;
+  'app://open': StartupRequest;
+  'app://drop': { paths: string[] };
+  'app://drag-enter': { paths: string[] };
+  'app://drag-leave': Record<string, never>;
+}
+export type EventName = keyof EventMap;
+export type Unlisten = () => void;
+
+// ---- UI-side helpers that are not engine commands ----
+export interface PickOptions {
+  title?: string;
+  multiple?: boolean;
+  directory?: boolean;
+  filters?: { name: string; extensions: string[] }[];
+  defaultPath?: string;
+}
+
+/** Everything the UI needs from the host. Implemented by tauri.ts and mock.ts. */
+export interface Backend {
+  readonly isMock: boolean;
+
+  openArchive(path: string, password?: string): Promise<OpenedArchive>;
+  closeArchive(id: number): Promise<void>;
+  setPassword(id: number, password: string): Promise<OpenedArchive>;
+  reloadArchive(id: number): Promise<OpenedArchive>;
+  extract(id: number, options: ExtractOptions): Promise<number>;
+  smartDestination(id: number, parent: string): Promise<string>;
+  testArchive(id: number): Promise<number>;
+  createArchive(options: CreateOptions): Promise<number>;
+  suggestOutput(sources: string[], format: Format): Promise<string>;
+  editArchive(id: number, ops: EditOp[], password?: string): Promise<number>;
+  convertArchive(id: number, options: CreateOptions): Promise<number>;
+  repairArchive(path: string, output: string | undefined, keepDamaged: boolean): Promise<number>;
+  previewEntry(id: number, index: number): Promise<Preview>;
+  openEntry(id: number, index: number): Promise<void>;
+  hashFiles(paths: string[]): Promise<number>;
+  benchmark(seconds?: number): Promise<number>;
+  splitFile(path: string, size: number): Promise<number>;
+  joinFiles(path: string): Promise<number>;
+  cancelJob(jobId: number): Promise<void>;
+  answerConflict(jobId: number, choice: ConflictChoice, applyToAll: boolean): Promise<void>;
+  getSettings(): Promise<Settings>;
+  setSettings(settings: Settings): Promise<Settings>;
+  startupRequest(): Promise<StartupRequest>;
+  recentArchives(): Promise<RecentArchive[]>;
+  clearRecent(): Promise<void>;
+  revealPath(path: string): Promise<void>;
+  openPath(path: string): Promise<void>;
+  shellIntegration(): Promise<ShellIntegration>;
+  setShellIntegration(contextMenu: boolean, associations: Format[]): Promise<ShellIntegration>;
+  systemInfo(): Promise<SystemInfo>;
+  pathInfo(paths: string[]): Promise<PathInfo[]>;
+
+  listen<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void): Promise<Unlisten>;
+
+  pickOpen(options: PickOptions): Promise<string[] | null>;
+  pickSave(options: PickOptions): Promise<string | null>;
+
+  window: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<void>;
+    close(): Promise<void>;
+    isMaximized(): Promise<boolean>;
+    onResized(handler: () => void): Promise<Unlisten>;
+    setCompact(compact: boolean): Promise<void>;
+    setTheme(theme: 'light' | 'dark' | null): Promise<void>;
+  };
+}
+
+export function isAzError(e: unknown): e is AzError {
+  return typeof e === 'object' && e !== null && 'kind' in e && 'message' in e;
+}
+
+export function toAzError(e: unknown): AzError {
+  if (isAzError(e)) return e;
+  if (typeof e === 'string') {
+    try {
+      const parsed = JSON.parse(e);
+      if (isAzError(parsed)) return parsed;
+    } catch {
+      /* not JSON */
+    }
+    return { kind: 'other', message: e };
+  }
+  if (e instanceof Error) return { kind: 'other', message: e.message };
+  return { kind: 'other', message: String(e) };
+}

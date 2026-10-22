@@ -1,0 +1,580 @@
+// A realistic fake backend so the whole UI runs in a plain browser.
+import type {
+  Backend,
+  ConflictChoice,
+  CreateOptions,
+  Entry,
+  EventMap,
+  EventName,
+  ExtractOptions,
+  OpenedArchive,
+  ProgressSnapshot,
+  Settings,
+  ShellIntegration,
+  StartupRequest,
+  AzError,
+  Format,
+  Preview,
+  HashResult,
+} from './types';
+import * as D from './mockdata';
+import { hostBasename, hostDirname, hostJoin, normalizePath, stripArchiveExt } from '../util/tree';
+import { FORMAT_EXT, isIncompressible } from '../util/filetypes';
+
+type Handler = (p: unknown) => void;
+
+const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  language: 'system',
+  accent: 'blue',
+  defaultFormat: 'zip',
+  defaultLevel: 'normal',
+  defaultZipMethod: 'deflate',
+  threads: 0,
+  smartStore: true,
+  afterExtract: 'nothing',
+  overwrite: 'ask',
+  confirmDelete: true,
+  showHidden: false,
+};
+
+const SETTINGS_KEY = 'astra-zip.mock.settings';
+
+const err = (kind: AzError['kind'], message: string): AzError => ({ kind, message });
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface MockArchive {
+  id: number;
+  path: string;
+  format: Format;
+  entries: Entry[];
+  comment: string | null;
+  password: string | null;
+  needsPassword: boolean;
+}
+
+interface Job {
+  id: number;
+  cancelled: boolean;
+  conflictResolve: ((c: ConflictChoice) => void) | null;
+  applyAll: ConflictChoice | null;
+}
+
+export function createMockBackend(): Backend {
+  const handlers = new Map<string, Set<Handler>>();
+  const emit = <E extends EventName>(event: E, payload: EventMap[E]) => {
+    handlers.get(event)?.forEach((h) => h(payload));
+  };
+
+  const archives = new Map<number, MockArchive>();
+  const jobs = new Map<number, Job>();
+  let nextArchive = 1;
+  let nextJob = 1;
+  let conflictShown = false;
+  let recents = [...D.RECENTS];
+  let shell: ShellIntegration = { supported: true, contextMenu: true, associations: ['zip', 'sevenZ', 'rar', 'tarGz'] };
+
+  const hashDemo = typeof location !== 'undefined' ? new URLSearchParams(location.hash.slice(1)) : new URLSearchParams();
+  const startup: StartupRequest = (() => {
+    const a = hashDemo.get('startup');
+    if (a === 'compress') return { action: 'compress', paths: [`${D.DESKTOP}\\Fotos Lisboa`, `${D.DESKTOP}\\notas.txt`], standalone: false };
+    if (a === 'extractSmart') return { action: 'extractSmart', paths: [D.DEMO_ARCHIVE], standalone: true };
+    if (a === 'open') return { action: 'open', paths: [D.DEMO_ARCHIVE], standalone: false };
+    return { action: 'none', paths: [], standalone: false };
+  })();
+  let startupConsumed = false;
+
+  let settings: Settings = (() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    } catch {
+      /* storage blocked */
+    }
+    return { ...DEFAULT_SETTINGS };
+  })();
+
+  function snapshot(a: MockArchive): OpenedArchive {
+    const files = a.entries.filter((e) => !e.isDir);
+    const dirSet = new Set<string>();
+    for (const e of a.entries) {
+      const parts = e.path.split('/');
+      const upto = e.isDir ? parts.length : parts.length - 1;
+      for (let i = 1; i <= upto; i++) dirSet.add(parts.slice(0, i).join('/'));
+    }
+    const unknownPacked = files.some((f) => f.packed === null);
+    const unpacked = files.reduce((s, f) => s + f.size, 0);
+    const packed = files.reduce((s, f) => s + (f.packed ?? 0), 0);
+    const methods = [...new Set(files.map((f) => f.method).filter((m): m is string => !!m))];
+    const isTar = a.format.startsWith('tar');
+    return {
+      id: a.id,
+      canEdit: a.format === 'zip' || a.format === 'sevenZ' || a.format === 'tar' || isTar,
+      entries: a.entries.map((e) => ({ ...e })),
+      info: {
+        format: a.format,
+        path: a.path,
+        archiveSize: isTar ? 61_220 : unknownPacked ? Math.round(unpacked * 0.3) : packed + files.length * 92 + 22,
+        files: files.length,
+        dirs: dirSet.size,
+        unpacked,
+        packed: unknownPacked ? 61_220 : packed,
+        encrypted: files.some((f) => f.encrypted),
+        encryptedNames: a.format === 'sevenZ' && a.needsPassword,
+        solid: a.format === 'sevenZ' || a.format === 'rar' || isTar,
+        volumes: a.format === 'rar' ? 3 : 1,
+        comment: a.comment,
+        methods: methods.length ? methods : isTar ? ['Zstandard'] : [],
+      },
+    };
+  }
+
+  function get(id: number): MockArchive {
+    const a = archives.get(id);
+    if (!a) throw err('other', `No hay ningún archivo abierto con id ${id}`);
+    return a;
+  }
+
+  function touchRecent(path: string, size: number, format: Format) {
+    recents = [{ path, openedAt: Math.floor(Date.now() / 1000), size, format }, ...recents.filter((r) => r.path !== path)].slice(0, 12);
+  }
+
+  /** Runs a fake job: ~2 s of progress, optional conflict, then done/error. */
+  function runJob(opts: {
+    files: string[];
+    bytes: number;
+    phase: string;
+    durationMs?: number;
+    conflictAt?: { index: number; archivePath: string; dest: string } | null;
+    result: () => unknown;
+    fail?: AzError;
+  }): number {
+    const id = nextJob++;
+    const job: Job = { id, cancelled: false, conflictResolve: null, applyAll: null };
+    jobs.set(id, job);
+    const duration = opts.durationMs ?? 2000;
+    const tick = 100;
+    const steps = Math.max(1, Math.round(duration / tick));
+    const filesTotal = Math.max(1, opts.files.length);
+    const started = performance.now();
+    let pausedMs = 0;
+
+    (async () => {
+      await delay(30);
+      for (let s = 0; s <= steps; s++) {
+        if (job.cancelled) {
+          emit('job://error', { jobId: id, error: err('cancelled', 'Operación cancelada') });
+          jobs.delete(id);
+          return;
+        }
+        // ease-out progress so the speed readout looks alive
+        const t = s / steps;
+        const frac = 1 - Math.pow(1 - t, 1.6);
+        const filesDone = Math.min(filesTotal, Math.floor(frac * filesTotal));
+        if (opts.conflictAt && !conflictShown && filesDone >= opts.conflictAt.index) {
+          conflictShown = true;
+          const c = opts.conflictAt;
+          const pauseStart = performance.now();
+          const choice = await new Promise<ConflictChoice>((resolve) => {
+            job.conflictResolve = resolve;
+            emit('job://conflict', {
+              jobId: id,
+              conflict: {
+                path: hostJoin(c.dest, c.archivePath.replace(/\//g, '\\')),
+                archivePath: c.archivePath,
+                existingSize: 4_802,
+                existingModified: Math.floor(Date.now() / 1000) - 9 * 86400,
+                newSize: 4_812,
+                newModified: Math.floor(Date.now() / 1000) - 1800,
+              },
+            });
+          });
+          pausedMs += performance.now() - pauseStart;
+          job.conflictResolve = null;
+          if (choice === 'cancel') {
+            emit('job://error', { jobId: id, error: err('cancelled', 'Operación cancelada') });
+            jobs.delete(id);
+            return;
+          }
+        }
+        const elapsedMs = performance.now() - started - pausedMs;
+        const bytesDone = Math.round(opts.bytes * frac);
+        const progress: ProgressSnapshot = {
+          bytesTotal: opts.bytes,
+          bytesDone,
+          filesTotal,
+          filesDone,
+          current: opts.files[Math.min(filesTotal - 1, filesDone)] ?? '',
+          phase: opts.phase,
+          elapsedMs,
+          speed: elapsedMs > 0 ? (bytesDone / elapsedMs) * 1000 : 0,
+        };
+        emit('job://progress', { jobId: id, progress });
+        if (s < steps) await delay(tick);
+      }
+      jobs.delete(id);
+      if (opts.fail) emit('job://error', { jobId: id, error: opts.fail });
+      else emit('job://done', { jobId: id, result: opts.result() });
+    })();
+    return id;
+  }
+
+  function selectEntries(a: MockArchive, selection: string[]): Entry[] {
+    const files = a.entries.filter((e) => !e.isDir);
+    if (!selection.length) return files;
+    const sel = selection.map(normalizePath);
+    return files.filter((e) => sel.some((s) => e.path === s || e.path.startsWith(s + '/')));
+  }
+
+  function previewFor(a: MockArchive, e: Entry): Preview {
+    const name = e.path.toLowerCase();
+    const text = (t: string, mime: string): Preview => ({ kind: 'text', mime, text: t, dataUrl: null, hex: null, size: e.size, truncated: false });
+    const img = (url: string, mime: string): Preview => ({ kind: 'image', mime, text: null, dataUrl: url, hex: null, size: e.size, truncated: false });
+    if (name.endsWith('.md')) return text(D.README_TEXT, 'text/markdown');
+    if (name.endsWith('.rs') || name.endsWith('.toml')) return text(D.RUST_TEXT, 'text/x-rust');
+    if (/\.(ts|js|svelte|json|sh|ps1|css|html)$/.test(name)) return text(D.CODE_TEXT, 'text/typescript');
+    if (name.endsWith('.csv')) return text(D.CSV_TEXT, 'text/csv');
+    if (/\.(txt|ini|srt|example)$/.test(name) || name.endsWith('license')) return text(D.NOTES_TEXT, 'text/plain');
+    if (name.includes('logo') || name.endsWith('.svg')) return img(D.logoDataUrl(), 'image/png');
+    if (name.includes('pantalla')) return img(D.screenshotDataUrl(), 'image/png');
+    if (/\.(jpg|jpeg|png|heic|webp|tif)$/.test(name)) return img(D.photoDataUrl(e.index), 'image/jpeg');
+    const header = name.endsWith('.pdf')
+      ? [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]
+      : name.endsWith('.exe')
+        ? [0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00]
+        : name.endsWith('.zip') || name.endsWith('x')
+          ? [0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x00]
+          : [0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70];
+    void a;
+    return { kind: 'binary', mime: 'application/octet-stream', text: null, dataUrl: null, hex: D.hexDump(e.index + 1, header), size: e.size, truncated: e.size > 512 };
+  }
+
+  const isWin = true;
+  void isWin;
+
+  const backend: Backend = {
+    isMock: true,
+
+    async openArchive(path, password) {
+      await delay(220);
+      const lower = path.toLowerCase();
+      if (lower === D.DEMO_CORRUPT.toLowerCase())
+        throw err('corrupt', 'No se encontró el directorio central: el archivo está truncado (faltan 1,8 MB al final).');
+      if (!/\.(zip|7z|rar|tar|gz|tgz|xz|bz2|zst|001)$/i.test(lower))
+        throw err('notAnArchive', `«${hostBasename(path)}» no es un archivo comprimido.`);
+      const locked = lower === D.DEMO_LOCKED.toLowerCase();
+      if (locked && password === undefined) throw err('passwordRequired', 'Este archivo tiene los nombres cifrados.');
+      if (locked && password !== D.MOCK_PASSWORD) throw err('wrongPassword', 'La contraseña no es correcta.');
+      const format = D.formatOf(path);
+      const entries =
+        lower === D.DEMO_RAR.toLowerCase()
+          ? D.rarEntries()
+          : locked
+            ? D.lockedEntries()
+            : lower === D.DEMO_TAR.toLowerCase()
+              ? D.tarEntries()
+              : D.auroraEntries();
+      const a: MockArchive = {
+        id: nextArchive++,
+        path,
+        format,
+        entries,
+        comment: format === 'zip' ? 'Proyecto Aurora · copia del 22/10/2026\nNo compartir la carpeta Privado.' : null,
+        password: password ?? null,
+        needsPassword: locked,
+      };
+      archives.set(a.id, a);
+      const snap = snapshot(a);
+      touchRecent(path, snap.info.archiveSize, format);
+      return snap;
+    },
+    async closeArchive(id) {
+      archives.delete(id);
+    },
+    async setPassword(id, password) {
+      const a = get(id);
+      if (a.needsPassword && password !== D.MOCK_PASSWORD) throw err('wrongPassword', 'La contraseña no es correcta.');
+      a.password = password;
+      return snapshot(a);
+    },
+    async reloadArchive(id) {
+      return snapshot(get(id));
+    },
+    async extract(id, options: ExtractOptions) {
+      const a = get(id);
+      const files = selectEntries(a, options.selection);
+      if (files.some((f) => f.encrypted) && !a.password)
+        throw err('passwordRequired', 'Algunos archivos están cifrados.');
+      const bytes = files.reduce((s, f) => s + f.size, 0);
+      const readme = files.find((f) => f.path === 'LÉEME.md');
+      return runJob({
+        files: files.map((f) => f.path),
+        bytes,
+        phase: 'extract',
+        durationMs: 2200,
+        conflictAt:
+          options.overwrite === 'ask' && readme ? { index: Math.min(4, files.length - 1), archivePath: readme.path, dest: options.dest } : null,
+        result: () => ({ files: files.length, dirs: 9, bytes, skipped: 0, warnings: [], dest: options.dest }),
+      });
+    },
+    async smartDestination(id, parent) {
+      const a = get(id);
+      const tops = new Set(a.entries.map((e) => e.path.split('/')[0]));
+      const base = stripArchiveExt(hostBasename(a.path));
+      return tops.size === 1 ? parent : hostJoin(parent, base);
+    },
+    async testArchive(id) {
+      const a = get(id);
+      const files = a.entries.filter((e) => !e.isDir);
+      const bytes = files.reduce((s, f) => s + f.size, 0);
+      return runJob({
+        files: files.map((f) => f.path),
+        bytes,
+        phase: 'test',
+        durationMs: 1600,
+        result: () => ({ ok: files.length, bytes, failed: [] }),
+      });
+    },
+    async createArchive(o: CreateOptions) {
+      const names = o.sources.map(hostBasename);
+      const input = 486_220_118;
+      const factor = o.level === 'store' ? 1 : o.format === 'sevenZ' || o.format === 'tarXz' ? 0.52 : 0.64;
+      return runJob({
+        files: Array.from({ length: 48 }, (_, i) => `${names[0] ?? 'archivo'}/IMG_${4000 + i}.jpg`),
+        bytes: input,
+        phase: 'compress',
+        durationMs: 2400,
+        result: () => ({
+          output: o.output,
+          volumes: o.volumeSize ? [o.output + '.001', o.output + '.002'] : [o.output],
+          files: 48,
+          inputBytes: input,
+          outputBytes: Math.round(input * factor),
+          elapsedMs: 2400,
+        }),
+      });
+    },
+    async suggestOutput(sources, format) {
+      const first = sources[0] ?? `${D.DESKTOP}\\Archivo`;
+      const dir = hostDirname(first) || D.DESKTOP;
+      const base = stripArchiveExt(hostBasename(first)).replace(/\.[^.]+$/, '') || 'Archivo';
+      return hostJoin(dir, base + FORMAT_EXT[format]);
+    },
+    async editArchive(id, ops, _password) {
+      const a = get(id);
+      const files: string[] = [];
+      let maxIndex = Math.max(0, ...a.entries.map((e) => e.index));
+      const now = Math.floor(Date.now() / 1000);
+      for (const op of ops) {
+        if (op.op === 'delete') {
+          const sel = op.paths.map(normalizePath);
+          a.entries = a.entries.filter((e) => !sel.some((s) => e.path === s || e.path.startsWith(s + '/')));
+          files.push(...sel);
+        } else if (op.op === 'rename') {
+          const from = normalizePath(op.from);
+          const to = normalizePath(op.to);
+          for (const e of a.entries) {
+            if (e.path === from) e.path = to;
+            else if (e.path.startsWith(from + '/')) e.path = to + e.path.slice(from.length);
+          }
+          files.push(to);
+        } else if (op.op === 'newFolder') {
+          a.entries.push({ index: ++maxIndex, path: normalizePath(op.path), isDir: true, size: 0, packed: 0, modified: now, crc32: null, method: null, encrypted: false, isSymlink: false });
+        } else if (op.op === 'add') {
+          for (const src of op.sources) {
+            const name = hostBasename(src);
+            const size = 120_000 + ((name.length * 7919) % 900_000);
+            const path = normalizePath(op.into ? `${op.into}/${name}` : name);
+            a.entries = a.entries.filter((e) => e.path !== path);
+            a.entries.push({ index: ++maxIndex, path, isDir: false, size, packed: Math.round(size * (isIncompressible(name) ? 0.99 : 0.42)), modified: now, crc32: (size * 2654435761) >>> 0, method: 'Deflate', encrypted: false, isSymlink: false });
+            files.push(path);
+          }
+        } else if (op.op === 'comment') {
+          a.comment = op.text || null;
+        }
+      }
+      return runJob({ files: files.length ? files : ['comentario'], bytes: 24_000_000, phase: 'edit', durationMs: 900, result: () => snapshot(a) });
+    },
+    async convertArchive(id, o) {
+      const a = get(id);
+      const files = a.entries.filter((e) => !e.isDir);
+      const bytes = files.reduce((s, f) => s + f.size, 0);
+      return runJob({
+        files: files.map((f) => f.path),
+        bytes,
+        phase: 'convert',
+        durationMs: 2400,
+        result: () => ({ output: o.output, volumes: [o.output], files: files.length, inputBytes: bytes, outputBytes: Math.round(bytes * 0.71), elapsedMs: 2400 }),
+      });
+    },
+    async repairArchive(path, output) {
+      const out = output ?? hostJoin(hostDirname(path), stripArchiveExt(hostBasename(path)) + ' (reparado).zip');
+      return runJob({
+        files: ['Escaneando cabeceras locales…'],
+        bytes: 4_402_118,
+        phase: 'repair',
+        durationMs: 1800,
+        result: () => ({ recovered: 37, damaged: ['Vídeos/demo-producto.mp4', 'Fotos/Viaje Lisboa/tranvía 28.mov'], usedCentralDirectory: false, output: out }),
+      });
+    },
+    async previewEntry(id, index) {
+      await delay(80);
+      const a = get(id);
+      const e = a.entries.find((x) => x.index === index);
+      if (!e) throw err('other', 'Elemento no encontrado');
+      if (e.encrypted && !a.password) throw err('passwordRequired', 'Este archivo está cifrado.');
+      return previewFor(a, e);
+    },
+    async openEntry(id, index) {
+      const a = get(id);
+      const e = a.entries.find((x) => x.index === index);
+      if (e?.encrypted && !a.password) throw err('passwordRequired', 'Este archivo está cifrado.');
+      await delay(150);
+    },
+    async hashFiles(paths) {
+      const results: HashResult[] = paths.map((p, i) => {
+        const h = (seed: number, len: number) => {
+          let s = (seed * 2654435761 + p.length * 40503) >>> 0;
+          let out = '';
+          while (out.length < len) {
+            s = (s * 1664525 + 1013904223) >>> 0;
+            out += s.toString(16).padStart(8, '0');
+          }
+          return out.slice(0, len);
+        };
+        return { path: p, size: 1_204_998 + i * 734_221, crc32: h(i + 1, 8).toUpperCase(), sha256: h(i + 11, 64), blake3: h(i + 23, 64), error: null };
+      });
+      return runJob({ files: paths, bytes: results.reduce((s, r) => s + r.size, 0), phase: 'hash', durationMs: 1200, result: () => results });
+    },
+    async benchmark() {
+      return runJob({ files: D.BENCH.rows.map((r) => `${r.codec} · ${r.level}`), bytes: 600_000_000, phase: 'benchmark', durationMs: 3000, result: () => D.BENCH });
+    },
+    async splitFile(path, size) {
+      const total = 2_400_000_000;
+      const parts = Math.ceil(total / size);
+      return runJob({ files: Array.from({ length: parts }, (_, i) => `${hostBasename(path)}.${String(i + 1).padStart(3, '0')}`), bytes: total, phase: 'split', result: () => Array.from({ length: parts }, (_, i) => `${path}.${String(i + 1).padStart(3, '0')}`) });
+    },
+    async joinFiles(path) {
+      return runJob({ files: [hostBasename(path)], bytes: 2_400_000_000, phase: 'join', result: () => path.replace(/\.001$/, '') });
+    },
+    async cancelJob(jobId) {
+      const j = jobs.get(jobId);
+      if (!j) return;
+      j.cancelled = true;
+      j.conflictResolve?.('cancel');
+    },
+    async answerConflict(jobId, choice, applyToAll) {
+      const j = jobs.get(jobId);
+      if (!j) return;
+      if (applyToAll) j.applyAll = choice;
+      j.conflictResolve?.(choice);
+    },
+    async getSettings() {
+      return { ...settings };
+    },
+    async setSettings(s) {
+      settings = { ...s };
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch {
+        /* storage blocked */
+      }
+      return { ...settings };
+    },
+    async startupRequest() {
+      if (startupConsumed) return { action: 'none', paths: [], standalone: false };
+      startupConsumed = true;
+      return startup;
+    },
+    async recentArchives() {
+      return recents.map((r) => ({ ...r }));
+    },
+    async clearRecent() {
+      recents = [];
+    },
+    async revealPath(path) {
+      console.info('[mock] revealPath', path);
+    },
+    async openPath(path) {
+      console.info('[mock] openPath', path);
+    },
+    async shellIntegration() {
+      return { ...shell };
+    },
+    async setShellIntegration(contextMenu, associations) {
+      shell = { supported: true, contextMenu, associations: [...associations] };
+      return { ...shell };
+    },
+    async systemInfo() {
+      return {
+        os: 'windows',
+        threads: 12,
+        version: '0.1.0',
+        mica: true,
+        home: D.HOME,
+        desktop: D.DESKTOP,
+        downloads: D.DOWNLOADS,
+        documents: D.DOCUMENTS,
+      };
+    },
+    async pathInfo(paths) {
+      return paths.map((p) => {
+        const name = hostBasename(p);
+        const isArchive = /\.(zip|7z|rar|tar|gz|tgz|xz|bz2|zst|001)$/i.test(name);
+        const isDir = !/\.[a-z0-9]{1,5}$/i.test(name);
+        return { path: p, name, isDir, size: isDir ? 186_440_221 : 2_402_118 + name.length * 1000, isArchive };
+      });
+    },
+
+    async listen(event, handler) {
+      let set = handlers.get(event);
+      if (!set) handlers.set(event, (set = new Set()));
+      const h = handler as Handler;
+      set.add(h);
+      return () => set!.delete(h);
+    },
+
+    async pickOpen(o) {
+      await delay(120);
+      if (o.directory) return [o.multiple ? `${D.DESKTOP}\\Fotos Lisboa` : D.DESKTOP];
+      const wantsArchive = o.filters?.some((f) => f.extensions.includes('zip'));
+      if (wantsArchive) return [D.DEMO_ARCHIVE];
+      return o.multiple
+        ? [`${D.DESKTOP}\\Fotos Lisboa`, `${D.DESKTOP}\\presupuesto.xlsx`, `${D.DESKTOP}\\notas.txt`]
+        : [`${D.DOWNLOADS}\\ubuntu-24.04-desktop-amd64.iso`];
+    },
+    async pickSave(o) {
+      await delay(120);
+      return o.defaultPath ?? `${D.DESKTOP}\\Archivo.zip`;
+    },
+
+    window: {
+      async minimize() {},
+      async toggleMaximize() {},
+      async close() {},
+      async isMaximized() {
+        return false;
+      },
+      async onResized() {
+        return () => {};
+      },
+      async setCompact() {},
+      async setTheme() {},
+    },
+  };
+
+  return backend;
+}
+
+export const MOCK_PATHS = {
+  home: D.HOME,
+  desktop: D.DESKTOP,
+  downloads: D.DOWNLOADS,
+  documents: D.DOCUMENTS,
+  archive: D.DEMO_ARCHIVE,
+  locked: D.DEMO_LOCKED,
+  corrupt: D.DEMO_CORRUPT,
+  rar: D.DEMO_RAR,
+  tar: D.DEMO_TAR,
+  password: D.MOCK_PASSWORD,
+};

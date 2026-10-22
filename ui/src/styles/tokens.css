@@ -1,0 +1,197 @@
+/* Design tokens. Light is the default; dark is applied through [data-theme='dark'] (set by JS from the
+   setting or from prefers-color-scheme, see settings store and index.html). */
+
+:root {
+  color-scheme: light;
+
+  --font: 'SF Pro Text', 'SF Pro Display', 'Inter Variable', 'Segoe UI Variable Text', system-ui, sans-serif;
+  --font-display: 'SF Pro Display', 'Inter Variable', 'Segoe UI Variable Display', system-ui, sans-serif;
+  --mono: 'SF Mono', ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  --fs-xs: 10.5px;
+  --fs-sm: 11.5px;
+  --fs: 13px;
+  --fs-md: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r: 8px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+
+  --hair: 0.5px;
+  --toolbar-h: 52px;
+  --sidebar-w: 224px;
+  --row-h: 26px;
+
+  --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --dur-1: 120ms;
+  --dur-2: 220ms;
+  --dur-3: 340ms;
+
+  --blur: blur(30px) saturate(180%);
+
+  /* surfaces */
+  --bg-window: #ececee;
+  --bg-content: #ffffff;
+  --bg-sidebar: #e6e6ea;
+  --bg-toolbar: var(--bg-content);
+  --bg-grouped: #f3f3f6;
+  --bg-group: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-sunken: #f5f5f7;
+  --material: rgba(246, 246, 249, 0.74);
+  --material-thick: rgba(250, 250, 252, 0.88);
+  --material-hud: rgba(252, 252, 253, 0.8);
+  --scrim: rgba(0, 0, 0, 0.18);
+
+  /* text */
+  --text: rgba(0, 0, 0, 0.86);
+  --text-2: rgba(0, 0, 0, 0.56);
+  --text-3: rgba(0, 0, 0, 0.32);
+  --text-inv: #ffffff;
+
+  /* lines & fills */
+  --sep: rgba(0, 0, 0, 0.1);
+  --sep-strong: rgba(0, 0, 0, 0.16);
+  --fill: rgba(0, 0, 0, 0.045);
+  --fill-2: rgba(0, 0, 0, 0.075);
+  --fill-3: rgba(0, 0, 0, 0.12);
+  --zebra: rgba(0, 0, 0, 0.028);
+  --sel-inactive: rgba(0, 0, 0, 0.1);
+
+  /* controls */
+  --control: #ffffff;
+  --control-hover: #fafafa;
+  --control-active: #ececee;
+  --control-border: rgba(0, 0, 0, 0.13);
+  --control-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --field: #ffffff;
+  --field-border: rgba(0, 0, 0, 0.15);
+  --toggle-off: rgba(0, 0, 0, 0.11);
+  --knob: #ffffff;
+
+  /* shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 6px 16px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+  --shadow-pop: 0 12px 34px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.14);
+  --shadow-sheet: 0 22px 60px rgba(0, 0, 0, 0.26), 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+
+  /* semantic */
+  --red: #ff3b30;
+  --orange: #ff9500;
+  --yellow: #ffcc00;
+  --green: #28cd41;
+  --teal: #30b0c7;
+  --indigo: #5856d6;
+  --purple: #af52de;
+  --pink: #ff2d55;
+  --gray: #8e8e93;
+  --danger: #e0383e;
+  --success: #1f9d3f;
+  --warning-text: #a35a00;
+
+  /* accent (overridden per data-accent below) */
+  --accent-l: #007aff;
+  --accent-d: #0a84ff;
+  --accent: var(--accent-l);
+  --on-accent: #ffffff;
+  --accent-sel: color-mix(in srgb, var(--accent) 86%, #002050);
+  --accent-tint: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-tint-2: color-mix(in srgb, var(--accent) 22%, transparent);
+  --accent-text: color-mix(in srgb, var(--accent) 88%, black);
+  --focus: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-window: #232325;
+  --bg-content: #1e1e1f;
+  --bg-sidebar: #2a2a2d;
+  --bg-grouped: #1e1e1f;
+  --bg-group: #2a2a2c;
+  --bg-elevated: #2c2c2e;
+  --bg-sunken: #19191a;
+  --material: rgba(42, 42, 46, 0.72);
+  --material-thick: rgba(38, 38, 42, 0.88);
+  --material-hud: rgba(44, 44, 48, 0.8);
+  --scrim: rgba(0, 0, 0, 0.36);
+
+  --text: rgba(255, 255, 255, 0.88);
+  --text-2: rgba(255, 255, 255, 0.55);
+  --text-3: rgba(255, 255, 255, 0.28);
+
+  --sep: rgba(255, 255, 255, 0.09);
+  --sep-strong: rgba(255, 255, 255, 0.16);
+  --fill: rgba(255, 255, 255, 0.055);
+  --fill-2: rgba(255, 255, 255, 0.09);
+  --fill-3: rgba(255, 255, 255, 0.14);
+  --zebra: rgba(255, 255, 255, 0.032);
+  --sel-inactive: rgba(255, 255, 255, 0.12);
+
+  --control: rgba(255, 255, 255, 0.13);
+  --control-hover: rgba(255, 255, 255, 0.17);
+  --control-active: rgba(255, 255, 255, 0.22);
+  --control-border: rgba(255, 255, 255, 0.06);
+  --control-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.3), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --field: rgba(255, 255, 255, 0.055);
+  --field-border: rgba(255, 255, 255, 0.12);
+  --toggle-off: rgba(255, 255, 255, 0.16);
+  --knob: #e9e9ec;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.5);
+  --shadow-sheet: 0 24px 70px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.6);
+
+  --red: #ff453a;
+  --orange: #ff9f0a;
+  --yellow: #ffd60a;
+  --green: #32d74b;
+  --teal: #40c8e0;
+  --indigo: #5e5ce6;
+  --purple: #bf5af2;
+  --pink: #ff375f;
+  --gray: #98989d;
+  --danger: #ff5a52;
+  --success: #3ad45a;
+  --warning-text: #ffb340;
+
+  --accent: var(--accent-d);
+  --accent-sel: color-mix(in srgb, var(--accent) 80%, #001a40);
+  --accent-text: color-mix(in srgb, var(--accent) 70%, white);
+  --accent-tint: color-mix(in srgb, var(--accent) 22%, transparent);
+  --accent-tint-2: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+/* macOS accent palette */
+:root[data-accent='purple'] { --accent-l: #953d96; --accent-d: #a550a7; }
+:root[data-accent='pink'] { --accent-l: #e0408f; --accent-d: #f74f9e; }
+:root[data-accent='red'] { --accent-l: #e0383e; --accent-d: #ff5257; }
+:root[data-accent='orange'] { --accent-l: #f7821b; --accent-d: #f7821b; }
+:root[data-accent='yellow'] { --accent-l: #f5b900; --accent-d: #ffc600; --on-accent: rgba(0, 0, 0, 0.86); }
+:root[data-accent='green'] { --accent-l: #4fb135; --accent-d: #62ba46; }
+:root[data-accent='graphite'] { --accent-l: #8c8c8c; --accent-d: #8c8c8c; }
+:root[data-accent='yellow'] { --accent-text: #8a6700; }
+:root[data-theme='dark'][data-accent='yellow'] { --accent-text: #ffd34d; }
+
+/* Mica / vibrancy: the window itself is translucent, surfaces become see-through layers. */
+:root[data-mica='true'] {
+  --bg-window: transparent;
+  --bg-sidebar: rgba(255, 255, 255, 0.16);
+  --bg-content: rgba(255, 255, 255, 0.8);
+  --bg-grouped: rgba(250, 250, 252, 0.72);
+  --bg-group: rgba(255, 255, 255, 0.86);
+}
+:root[data-mica='true'][data-theme='dark'] {
+  --bg-sidebar: rgba(0, 0, 0, 0.12);
+  --bg-content: rgba(28, 28, 30, 0.76);
+  --bg-grouped: rgba(28, 28, 30, 0.7);
+  --bg-group: rgba(255, 255, 255, 0.06);
+}

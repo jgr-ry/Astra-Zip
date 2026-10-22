@@ -1,0 +1,211 @@
+<script lang="ts">
+  import Sheet from './Sheet.svelte';
+  import Icon from '../../icons/Icon.svelte';
+  import FileIcon from '../../icons/FileIcon.svelte';
+  import Toggle from '../controls/Toggle.svelte';
+  import Segmented from '../controls/Segmented.svelte';
+  import { ui, type ExtractSheetState } from '../../stores/ui.svelte';
+  import { archive } from '../../stores/archive.svelte';
+  import { settings } from '../../stores/settings.svelte';
+  import { t } from '../../i18n/index.svelte';
+  import { api, type Overwrite } from '../../api';
+  import { defaultDest, destinations, extract } from '../../stores/actions';
+  import { hostBasename, hostJoin, stripArchiveExt } from '../../util/tree';
+
+  let { state: st }: { state: ExtractSheetState } = $props();
+
+  const a = $derived(archive.opened!);
+  const name = $derived(hostBasename(a.info.path));
+  const d = destinations();
+
+  let dest = $state(defaultDest());
+  let createFolder = $state(true);
+  // svelte-ignore state_referenced_locally
+  let what = $state<'all' | 'sel'>(st.whatSelection && st.selection.length ? 'sel' : 'all');
+  let overwrite = $state<Overwrite>(settings.value.overwrite);
+  let flatten = $state(false);
+  let openAfter = $state(settings.value.afterExtract === 'openFolder');
+  let busy = $state(false);
+
+  // predicted final folder (the engine decides with smartDestination; this is only a preview)
+  const singleTop = $derived((archive.tree?.root.children.length ?? 0) === 1 && archive.tree?.root.children[0].isDir);
+  const preview = $derived(createFolder && !singleTop ? hostJoin(dest, stripArchiveExt(name)) : dest);
+
+  const quick = $derived(
+    [
+      { id: 'next', label: t('extract.nextToArchive'), path: d.next, icon: 'archive' as const },
+      { id: 'desktop', label: t('extract.desktop'), path: d.desktop, icon: 'home' as const },
+      { id: 'downloads', label: t('extract.downloads'), path: d.downloads, icon: 'arrowDownCircle' as const },
+    ].filter((q) => q.path),
+  );
+
+  async function choose() {
+    const r = await api.pickOpen({ title: t('dialogs.chooseDest'), directory: true, defaultPath: dest });
+    if (r?.[0]) dest = r[0];
+  }
+
+  async function submit() {
+    if (busy || !dest.trim()) return;
+    busy = true;
+    const req = {
+      dest: dest.trim(),
+      createFolder,
+      selection: what === 'sel' ? st.selection : [],
+      flatten,
+      overwrite,
+      openAfter,
+    };
+    ui.sheet = null;
+    await extract(req);
+  }
+</script>
+
+<Sheet title={t('extract.title', { name })} subtitle={a.info.path} width={560} onclose={() => (ui.sheet = null)}>
+  {#snippet icon()}<FileIcon kind="archive" size={40} />{/snippet}
+
+  <form
+    class="form"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void submit();
+    }}
+  >
+    <div class="grp">
+      <label class="lbl" for="x-dest">{t('extract.destination')}</label>
+      <div class="dest">
+        <input id="x-dest" class="field mono-ish" bind:value={dest} spellcheck="false" />
+        <button type="button" class="btn" onclick={choose}>{t('common.choose')}</button>
+      </div>
+      <div class="quick" role="group" aria-label={t('extract.destination')}>
+        {#each quick as q (q.id)}
+          <button type="button" class="chip" class:on={dest === q.path} onclick={() => (dest = q.path!)} title={q.path}>
+            <Icon name={q.icon} size={14} />{q.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="row">
+        <span class="label">
+          {t('extract.createFolder')}
+          <small>{t('extract.createFolderHint')}</small>
+        </span>
+        <Toggle bind:checked={createFolder} label={t('extract.createFolder')} />
+      </div>
+      <div class="row result">
+        <span class="label"><small>{t('extract.willExtractTo')}</small><span class="path truncate" title={preview}>{preview}</span></span>
+      </div>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">{t('extract.what')}</span>
+      <Segmented
+        label={t('extract.what')}
+        bind:value={what}
+        options={[
+          { value: 'all', label: t('extract.all') },
+          { value: 'sel', label: t('extract.selection', { count: st.selection.length }), disabled: !st.selection.length },
+        ]}
+      />
+    </div>
+
+    <div class="grp">
+      <span class="lbl">{t('extract.overwrite')}</span>
+      <Segmented
+        label={t('extract.overwrite')}
+        stretch
+        bind:value={overwrite}
+        options={[
+          { value: 'ask', label: t('overwrite.ask') },
+          { value: 'replace', label: t('overwrite.replace') },
+          { value: 'skip', label: t('overwrite.skip') },
+          { value: 'rename', label: t('overwrite.rename') },
+          { value: 'newer', label: t('overwrite.newer') },
+        ]}
+      />
+    </div>
+
+    <div class="group">
+      <div class="row">
+        <span class="label">{t('extract.flatten')}<small>{t('extract.flattenHint')}</small></span>
+        <Toggle bind:checked={flatten} label={t('extract.flatten')} />
+      </div>
+      <div class="row">
+        <span class="label">{t('extract.openAfter')}</span>
+        <Toggle bind:checked={openAfter} label={t('extract.openAfter')} />
+      </div>
+    </div>
+  </form>
+
+  {#snippet footer()}
+    <span class="spacer"></span>
+    <button type="button" class="btn lg" onclick={() => (ui.sheet = null)}>{t('common.cancel')}</button>
+    <button type="button" class="btn lg primary" disabled={busy || !dest.trim()} onclick={submit}>
+      <Icon name="extract" size={15} stroke={1.8} />{t('extract.submit')}
+    </button>
+  {/snippet}
+</Sheet>
+
+<style>
+  .form {
+    display: grid;
+    gap: 16px;
+  }
+  .grp {
+    display: grid;
+    gap: 7px;
+  }
+  .lbl {
+    font-weight: 600;
+    font-size: var(--fs);
+  }
+  .dest {
+    display: flex;
+    gap: 8px;
+  }
+  .dest input {
+    flex: 1;
+  }
+  .quick {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 10px 0 8px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--fill);
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    transition: background var(--dur-1);
+  }
+  .chip:hover {
+    background: var(--fill-2);
+    color: var(--text);
+  }
+  .chip.on {
+    background: var(--accent-tint);
+    color: var(--accent-text);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .result .label {
+    display: grid;
+    gap: 1px;
+  }
+  .result small {
+    margin: 0;
+  }
+  .path {
+    font-size: var(--fs-sm);
+    color: var(--text);
+  }
+  .spacer {
+    flex: 1;
+  }
+</style>

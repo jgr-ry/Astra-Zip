@@ -71,6 +71,7 @@ pub struct ExtractReport {
     pub skipped: u64,
     pub warnings: Vec<String>,
     pub dest: PathBuf,
+    pub elapsed_ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -79,6 +80,7 @@ pub struct TestReport {
     pub ok: u64,
     pub bytes: u64,
     pub failed: Vec<TestFailure>,
+    pub elapsed_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,14 +183,18 @@ impl Archive {
                 let _ = filetime::set_file_mtime(&t.path, filetime::FileTime::from_unix_time(m, 0));
             }
         }
-        Ok(report.into_inner())
+        let mut report = report.into_inner();
+        report.elapsed_ms = progress.snapshot().elapsed_ms;
+        Ok(report)
     }
 
     pub fn test(&mut self, progress: &Progress) -> Result<TestReport> {
         let (bytes, files) = self.entries().iter().filter(|e| !e.is_dir).fold((0, 0), |(b, f), e| (b + e.size, f + 1));
         progress.set_totals(bytes, files);
         progress.set_phase("test");
-        self.reader.test(progress)
+        let mut r = self.reader.test(progress)?;
+        r.elapsed_ms = progress.snapshot().elapsed_ms;
+        Ok(r)
     }
 
     pub fn read_entry(&mut self, index: usize, limit: u64) -> Result<Vec<u8>> {

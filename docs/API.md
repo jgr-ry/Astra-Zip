@@ -163,8 +163,8 @@ The window theme (and so the Mica tint) follows the app theme: call
 `getCurrentWindow().setTheme("light" | "dark" | null)` when it changes.
 
 ```ts
-interface ExtractReport { files: number; dirs: number; bytes: number; skipped: number; warnings: string[]; dest: string }
-interface TestReport { ok: number; bytes: number; failed: { path: string; error: string }[] }
+interface ExtractReport { files: number; dirs: number; bytes: number; skipped: number; warnings: string[]; dest: string; elapsedMs: number }
+interface TestReport { ok: number; bytes: number; failed: { path: string; error: string }[]; elapsedMs: number }
 interface CreateReport { output: string; volumes: string[]; files: number; inputBytes: number; outputBytes: number; elapsedMs: number }
 interface RepairReport { recovered: number; damaged: string[]; usedCentralDirectory: boolean; output: string }
 ```

@@ -1,0 +1,119 @@
+// Real backend: Tauri `invoke` / `listen`.
+import { invoke } from '@tauri-apps/api/core';
+import { listen as tauriListen } from '@tauri-apps/api/event';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
+import {
+  toAzError,
+  type Backend,
+  type EventMap,
+  type EventName,
+  type PickOptions,
+} from './types';
+
+/** API.md names commands in camelCase; the Rust side registers them in snake_case. Arguments stay camelCase. */
+export function commandName(cmd: string): string {
+  return cmd.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+}
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(commandName(cmd), args);
+  } catch (e) {
+    throw toAzError(e);
+  }
+}
+
+export function createTauriBackend(): Backend {
+  const win = getCurrentWindow();
+  let savedSize: { w: number; h: number } | null = null;
+
+  return {
+    isMock: false,
+
+    openArchive: (path, password) => call('openArchive', { path, password: password ?? null }),
+    closeArchive: (id) => call('closeArchive', { id }),
+    setPassword: (id, password) => call('setPassword', { id, password }),
+    reloadArchive: (id) => call('reloadArchive', { id }),
+    extract: (id, options) => call('extract', { id, options }),
+    smartDestination: (id, parent) => call('smartDestination', { id, parent }),
+    testArchive: (id) => call('testArchive', { id }),
+    createArchive: (options) => call('createArchive', { options }),
+    suggestOutput: (sources, format) => call('suggestOutput', { sources, format }),
+    editArchive: (id, ops, password) => call('editArchive', { id, ops, password: password ?? null }),
+    convertArchive: (id, options) => call('convertArchive', { id, options }),
+    repairArchive: (path, output, keepDamaged) =>
+      call('repairArchive', { path, output: output ?? null, keepDamaged }),
+    previewEntry: (id, index) => call('previewEntry', { id, index }),
+    openEntry: (id, index) => call('openEntry', { id, index }),
+    hashFiles: (paths) => call('hashFiles', { paths }),
+    benchmark: (seconds) => call('benchmark', { seconds: seconds ?? null }),
+    splitFile: (path, size) => call('splitFile', { path, size }),
+    joinFiles: (path) => call('joinFiles', { path }),
+    cancelJob: (jobId) => call('cancelJob', { jobId }),
+    answerConflict: (jobId, choice, applyToAll) => call('answerConflict', { jobId, choice, applyToAll }),
+    getSettings: () => call('getSettings'),
+    setSettings: (settings) => call('setSettings', { settings }),
+    startupRequest: () => call('startupRequest'),
+    recentArchives: () => call('recentArchives'),
+    clearRecent: () => call('clearRecent'),
+    revealPath: (path) => call('revealPath', { path }),
+    openPath: (path) => call('openPath', { path }),
+    shellIntegration: () => call('shellIntegration'),
+    setShellIntegration: (contextMenu, associations) =>
+      call('setShellIntegration', { contextMenu, associations }),
+    systemInfo: () => call('systemInfo'),
+    pathInfo: (paths) => call('pathInfo', { paths }),
+
+    async listen<E extends EventName>(event: E, handler: (payload: EventMap[E]) => void) {
+      return tauriListen<EventMap[E]>(event, (e) => handler(e.payload));
+    },
+
+    async pickOpen(o: PickOptions) {
+      const r = await dialogOpen({
+        title: o.title,
+        multiple: o.multiple ?? false,
+        directory: o.directory ?? false,
+        filters: o.filters,
+        defaultPath: o.defaultPath,
+      });
+      if (r === null) return null;
+      return Array.isArray(r) ? r : [r];
+    },
+
+    async pickSave(o: PickOptions) {
+      return dialogSave({ title: o.title, filters: o.filters, defaultPath: o.defaultPath });
+    },
+
+    window: {
+      minimize: () => win.minimize(),
+      toggleMaximize: () => win.toggleMaximize(),
+      close: () => win.close(),
+      isMaximized: () => win.isMaximized(),
+      onResized: (h) => win.onResized(() => h()),
+      async setCompact(compact) {
+        try {
+          if (compact) {
+            const size = await win.innerSize();
+            const scale = await win.scaleFactor();
+            savedSize = { w: size.width / scale, h: size.height / scale };
+            await win.setSize(new LogicalSize(440, 210));
+            await win.center();
+          } else if (savedSize) {
+            await win.setSize(new LogicalSize(savedSize.w, savedSize.h));
+            await win.center();
+          }
+        } catch {
+          /* window permission not granted: keep the full window */
+        }
+      },
+      async setTheme(theme) {
+        try {
+          await win.setTheme(theme);
+        } catch {
+          /* older shells: ignore */
+        }
+      },
+    },
+  };
+}

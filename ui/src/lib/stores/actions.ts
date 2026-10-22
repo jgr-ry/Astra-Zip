@@ -1,0 +1,556 @@
+// User-level operations that combine the API, jobs, dialogs and toasts.
+import {
+  api,
+  toAzError,
+  type AzError,
+  type CreateOptions,
+  type CreateReport,
+  type EditOp,
+  type ExtractOptions,
+  type ExtractReport,
+  type OpenedArchive,
+  type PathInfo,
+  type RecentArchive,
+  type StartupRequest,
+  type TestReport,
+} from '../api';
+import { archive } from './archive.svelte';
+import { jobs, type JobKind } from './jobs.svelte';
+import { settings } from './settings.svelte';
+import { toasts } from './toasts.svelte';
+import { ui } from './ui.svelte';
+import { recents } from './recents.svelte';
+import { i18n, t } from '../i18n/index.svelte';
+import { hostBasename, hostDirname, joinPath, minimalSelection } from '../util/tree';
+import { ARCHIVE_EXTENSIONS } from '../util/filetypes';
+
+export const ARCHIVE_FILTER = () => [
+  { name: t('dialogs.archives'), extensions: ARCHIVE_EXTENSIONS },
+  { name: t('dialogs.allFiles'), extensions: ['*'] },
+];
+
+const archiveName = () => (archive.opened ? hostBasename(archive.opened.info.path) : '');
+
+function errorMessage(e: AzError): string {
+  return t(`errors.${e.kind}` as 'errors.other');
+}
+
+/** Shows a failed job / command as a toast, unless it was cancelled. */
+export function reportError(e: unknown, title?: string) {
+  const err = toAzError(e);
+  if (err.kind === 'cancelled') {
+    toasts.info(t('toast.cancelled'));
+    return;
+  }
+  toasts.error(title ?? errorMessage(err), err.message);
+}
+
+// ───────── opening ─────────
+
+export async function openArchive(path: string): Promise<boolean> {
+  const name = hostBasename(path);
+  archive.loading = name;
+  archive.error = null;
+  ui.view = 'browser';
+  try {
+    let opened: OpenedArchive;
+    try {
+      opened = await api.openArchive(path);
+    } catch (e) {
+      const err = toAzError(e);
+      if (err.kind !== 'passwordRequired') throw err;
+      let result: OpenedArchive | null = null;
+      const ok = await ui.askPassword(name, async (pw) => {
+        result = await api.openArchive(path, pw);
+        archive.password = pw;
+      });
+      if (!ok || !result) {
+        archive.loading = null;
+        if (!archive.opened) ui.view = 'home';
+        return false;
+      }
+      opened = result;
+    }
+    if (archive.opened && archive.opened.id !== opened.id) void api.closeArchive(archive.opened.id).catch(() => {});
+    archive.setOpened(opened, settings.value.showHidden);
+    archive.loading = null;
+    void recents.refresh();
+    return true;
+  } catch (e) {
+    archive.loading = null;
+    archive.error = { path, error: toAzError(e) };
+    if (!archive.opened) ui.view = 'home';
+    return false;
+  }
+}
+
+export async function pickAndOpen() {
+  const r = await api.pickOpen({ title: t('dialogs.openArchive'), filters: ARCHIVE_FILTER() });
+  if (r?.[0]) await openArchive(r[0]);
+}
+
+export async function closeArchive() {
+  const a = archive.opened;
+  archive.clear();
+  ui.inspector = false;
+  ui.view = 'home';
+  if (a) await api.closeArchive(a.id).catch(() => {});
+}
+
+export async function openRecent(r: RecentArchive) {
+  await openArchive(r.path);
+}
+
+/** Make sure encrypted content can be read: asks for the password once. */
+async function ensurePassword(): Promise<boolean> {
+  const a = archive.opened;
+  if (!a) return false;
+  return ui.askPassword(hostBasename(a.info.path), async (pw) => {
+    const refreshed = await api.setPassword(a.id, pw);
+    archive.password = pw;
+    archive.setOpened(refreshed, settings.value.showHidden, true);
+  });
+}
+
+/** Runs `fn`; if it fails with passwordRequired, asks for the password and retries once. */
+async function withPassword<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    const err = toAzError(e);
+    if (err.kind !== 'passwordRequired' && err.kind !== 'wrongPassword') throw err;
+    if (!(await ensurePassword())) throw { kind: 'cancelled', message: '' } satisfies AzError;
+    return fn();
+  }
+}
+
+// ───────── destinations ─────────
+
+export function destinations() {
+  const a = archive.opened;
+  const next = a ? hostDirname(a.info.path) : null;
+  const s = settings.sys;
+  return {
+    next,
+    desktop: s.desktop ?? (s.home ? `${s.home}${s.home.includes('\\') ? '\\' : '/'}Desktop` : null),
+    downloads: s.downloads ?? (s.home ? `${s.home}${s.home.includes('\\') ? '\\' : '/'}Downloads` : null),
+  };
+}
+
+/** Fallback destination when nothing else is known. */
+export function defaultDest(): string {
+  const d = destinations();
+  return d.next ?? d.downloads ?? d.desktop ?? settings.sys.home ?? '.';
+}
+
+// ───────── extracting ─────────
+
+export interface ExtractRequest {
+  dest: string;
+  createFolder: boolean;
+  selection: string[];
+  flatten: boolean;
+  overwrite: ExtractOptions['overwrite'];
+  openAfter: boolean;
+}
+
+export async function extract(req: ExtractRequest): Promise<ExtractReport | null> {
+  const a = archive.opened;
+  if (!a) return null;
+  const name = archiveName();
+  try {
+    const dest = req.createFolder ? await api.smartDestination(a.id, req.dest) : req.dest;
+    const selection = minimalSelection(req.selection);
+    // when extracting a selection from inside a folder, keep paths relative to that folder
+    const base = selection.length && archive.folder ? archive.folder : null;
+    const options: ExtractOptions = {
+      dest,
+      selection,
+      base,
+      flatten: req.flatten,
+      overwrite: req.overwrite,
+      keepBroken: false,
+      threads: settings.value.threads,
+    };
+    const report = await withPassword(() => jobs.run<ExtractReport>(() => api.extract(a.id, options), 'extract', name));
+    const target = report?.dest ?? dest;
+    toasts.success(t('toast.extracted', { time: i18n.duration(lastElapsed(report)) }), {
+      label: t('common.showInFolder'),
+      run: () => void api.revealPath(target),
+    });
+    if (req.openAfter) void api.openPath(target);
+    return report;
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+    return null;
+  }
+}
+
+/** Elapsed time of the last finished job (the reports don't all carry it). */
+function lastElapsed(report: unknown): number {
+  const r = report as { elapsedMs?: number } | null;
+  return r?.elapsedMs ?? jobs.lastElapsedMs;
+}
+
+/** "Extraer aquí": next to the archive, smart folder, settings' overwrite. */
+export async function extractHere(selection: string[]) {
+  return extract({
+    dest: defaultDest(),
+    createFolder: true,
+    selection,
+    flatten: false,
+    overwrite: settings.value.overwrite,
+    openAfter: settings.value.afterExtract === 'openFolder',
+  });
+}
+
+export async function extractToPicked(selection: string[]) {
+  const dir = await api.pickOpen({ title: t('dialogs.chooseDest'), directory: true, defaultPath: defaultDest() });
+  if (!dir?.[0]) return;
+  return extract({
+    dest: dir[0],
+    createFolder: false,
+    selection,
+    flatten: false,
+    overwrite: settings.value.overwrite,
+    openAfter: settings.value.afterExtract === 'openFolder',
+  });
+}
+
+// ───────── compressing ─────────
+
+export async function compress(options: CreateOptions): Promise<CreateReport | null> {
+  const name = hostBasename(options.output);
+  try {
+    const report = await jobs.run<CreateReport>(() => api.createArchive(options), 'compress', name);
+    const saved = report.inputBytes > 0 ? 1 - report.outputBytes / report.inputBytes : 0;
+    toasts.success(
+      saved > 0.02
+        ? t('toast.createdSaved', { name: hostBasename(report.output), percent: i18n.percent(saved) })
+        : t('toast.created', { name: hostBasename(report.output), time: i18n.duration(report.elapsedMs) }),
+      { label: t('common.showInFolder'), run: () => void api.revealPath(report.output) },
+    );
+    void recents.refresh();
+    return report;
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+    return null;
+  }
+}
+
+export async function pickSourcesAndCompress() {
+  const r = await api.pickOpen({ title: t('dialogs.chooseFiles'), multiple: true });
+  if (!r?.length) return;
+  await startCompress(r);
+}
+
+export async function startCompress(paths: string[], output?: string) {
+  const info = await api.pathInfo(paths).catch(() =>
+    paths.map((p) => ({ path: p, name: hostBasename(p), isDir: false, size: 0, isArchive: false })),
+  );
+  ui.sheet = { type: 'compress', sources: info, output };
+}
+
+// ───────── editing ─────────
+
+async function edit(ops: EditOp[], kind: JobKind = 'edit'): Promise<boolean> {
+  const a = archive.opened;
+  if (!a || !a.canEdit) return false;
+  try {
+    const result = await jobs.run<OpenedArchive>(
+      () => api.editArchive(a.id, ops, archive.password ?? undefined),
+      kind,
+      archiveName(),
+    );
+    if (result && typeof result === 'object' && 'entries' in result) archive.setOpened(result, settings.value.showHidden, true);
+    else archive.setOpened(await api.reloadArchive(a.id), settings.value.showHidden, true);
+    return true;
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+    return false;
+  }
+}
+
+export async function deletePaths(paths: string[]) {
+  if (!paths.length || !archive.canEdit) return;
+  if (settings.value.confirmDelete) {
+    const ok = await ui.confirm({
+      title: t('browser.deleteTitle', { count: paths.length, name: paths[0].split('/').pop() ?? '' }),
+      text: t('browser.deleteText'),
+      confirmLabel: t('browser.deleteConfirm'),
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  if (await edit([{ op: 'delete', paths: minimalSelection(paths) }])) archive.clearSelection();
+}
+
+export async function renamePath(from: string, newName: string) {
+  const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
+  const to = joinPath(parent, newName.trim());
+  if (to === from) return;
+  if (await edit([{ op: 'rename', from, to }])) {
+    archive.selection = new Set([to]);
+    archive.focusPath = to;
+  }
+}
+
+export async function newFolder(name: string) {
+  const path = joinPath(archive.folder, name);
+  if (await edit([{ op: 'newFolder', path }])) {
+    archive.selection = new Set([path]);
+    archive.focusPath = path;
+    archive.renaming = path;
+  }
+}
+
+export async function setComment(text: string) {
+  if (await edit([{ op: 'comment', text }])) toasts.success(t('inspector.commentSaved'));
+}
+
+/** Add files to the current folder, after a confirmation sheet. */
+export async function addToArchive(paths: string[]) {
+  const a = archive.opened;
+  if (!a || !paths.length) return;
+  if (!a.canEdit) {
+    toasts.info(t('browser.readOnly', { format: a.info.format.toUpperCase() }));
+    return;
+  }
+  const info: PathInfo[] = await api
+    .pathInfo(paths)
+    .catch(() => paths.map((p) => ({ path: p, name: hostBasename(p), isDir: false, size: 0, isArchive: false })));
+  const folderName = archive.folder ? archive.folder.split('/').pop()! : archiveName();
+  const ok = await ui.confirm({
+    title: t('browser.addTitle', { count: info.length, name: info[0]?.name ?? '', folder: folderName }),
+    text: t('browser.addText'),
+    confirmLabel: t('browser.addConfirm'),
+    items: info,
+  });
+  if (!ok) return;
+  await edit([{ op: 'add', sources: paths, into: archive.folder }]);
+}
+
+export async function pickAndAdd() {
+  const r = await api.pickOpen({ title: t('dialogs.chooseFiles'), multiple: true });
+  if (r?.length) await addToArchive(r);
+}
+
+// ───────── test / entries ─────────
+
+export async function testCurrent() {
+  const a = archive.opened;
+  if (!a) return;
+  try {
+    const r = await withPassword(() => jobs.run<TestReport>(() => api.testArchive(a.id), 'test', archiveName()));
+    if (r.failed.length) toasts.error(t('toast.testedFailed', { count: r.failed.length }), r.failed.map((f) => f.path).join('\n'));
+    else toasts.success(t('toast.tested', { count: i18n.num(r.ok) }));
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+  }
+}
+
+export async function openEntry(index: number) {
+  const a = archive.opened;
+  if (!a) return;
+  try {
+    await withPassword(() => api.openEntry(a.id, index));
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+export async function unlockForPreview(): Promise<boolean> {
+  return ensurePassword();
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // fallback for webviews without clipboard permission
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+// ───────── drops & startup ─────────
+
+/** Files dropped onto the window. */
+export async function handleDrop(paths: string[]) {
+  if (!paths.length) return;
+  if (ui.view === 'tool' && ui.tool === 'checksums') {
+    window.dispatchEvent(new CustomEvent('astra:checksums-drop', { detail: paths }));
+    return;
+  }
+  if (ui.view === 'browser' && archive.opened) {
+    await addToArchive(paths);
+    return;
+  }
+  const info = await api.pathInfo(paths).catch(() => [] as PathInfo[]);
+  if (info.length === 1 && info[0].isArchive) {
+    await openArchive(info[0].path);
+    return;
+  }
+  ui.sheet = { type: 'compress', sources: info.length ? info : paths.map((p) => ({ path: p, name: hostBasename(p), isDir: false, size: 0, isArchive: false })) };
+}
+
+/** Acts on a StartupRequest (from startupRequest() or app://open). */
+export async function handleStartup(req: StartupRequest) {
+  const first = req.paths[0];
+  switch (req.action) {
+    case 'none':
+      return;
+    case 'open':
+      if (first) await openArchive(first);
+      return;
+    case 'compress':
+      if (req.paths.length) await startCompress(req.paths);
+      return;
+    case 'compressTo': {
+      if (!req.paths.length) return;
+      if (req.standalone) {
+        await standaloneCompress(req.paths);
+        return;
+      }
+      await startCompress(req.paths);
+      return;
+    }
+    case 'extractTo':
+      if (!first) return;
+      if (await openArchive(first)) ui.sheet = { type: 'extract', selection: [], whatSelection: false };
+      return;
+    case 'extractHere':
+    case 'extractSmart':
+      if (!first) return;
+      await standaloneExtract(req.paths, req.action === 'extractSmart', req.standalone);
+      return;
+  }
+}
+
+/** Explorer "Extraer aquí" / "Extraer en carpeta": only the progress HUD, the window closes when done. */
+async function standaloneExtract(paths: string[], smart: boolean, standalone: boolean) {
+  if (standalone) {
+    ui.view = 'standalone';
+    void api.window.setCompact(true);
+  }
+  let allOk = true;
+  for (const path of paths) {
+    const opened = await (async () => {
+      try {
+        return await api.openArchive(path);
+      } catch (e) {
+        const err = toAzError(e);
+        if (err.kind !== 'passwordRequired') throw err;
+        let r: OpenedArchive | null = null;
+        const ok = await ui.askPassword(hostBasename(path), async (pw) => {
+          r = await api.openArchive(path, pw);
+        });
+        return ok ? r : null;
+      }
+    })().catch((e) => {
+      allOk = false;
+      reportError(e, t('errors.openFailed', { name: hostBasename(path) }));
+      return null;
+    });
+    if (!opened) {
+      allOk = false;
+      continue;
+    }
+    const parent = hostDirname(path);
+    try {
+      const dest = smart ? await api.smartDestination(opened.id, parent) : parent;
+      const run = () =>
+        jobs.run<ExtractReport>(
+          () =>
+            api.extract(opened.id, {
+            dest,
+            selection: [],
+            base: null,
+            flatten: false,
+            overwrite: settings.value.overwrite,
+            keepBroken: false,
+            threads: settings.value.threads,
+          }),
+          'extract',
+          hostBasename(path),
+        );
+      let report: ExtractReport;
+      try {
+        report = await run();
+      } catch (e) {
+        const err = toAzError(e);
+        if (err.kind !== 'passwordRequired' && err.kind !== 'wrongPassword') throw err;
+        const ok = await ui.askPassword(hostBasename(path), async (pw) => {
+          await api.setPassword(opened.id, pw);
+        });
+        if (!ok) throw { kind: 'cancelled', message: '' } satisfies AzError;
+        report = await run();
+      }
+      if (!standalone) {
+        toasts.success(t('toast.extracted', { time: i18n.duration(lastElapsed(report)) }), {
+          label: t('common.showInFolder'),
+          run: () => void api.revealPath(report.dest ?? dest),
+        });
+      } else if (settings.value.afterExtract === 'openFolder') {
+        void api.openPath(report.dest ?? dest);
+      }
+    } catch (e) {
+      allOk = false;
+      reportError(e, t('toast.failed'));
+    } finally {
+      void api.closeArchive(opened.id).catch(() => {});
+    }
+  }
+  finishStandalone(standalone, allOk);
+}
+
+async function standaloneCompress(paths: string[]) {
+  ui.view = 'standalone';
+  void api.window.setCompact(true);
+  const s = settings.value;
+  let ok = false;
+  try {
+    const output = await api.suggestOutput(paths, s.defaultFormat);
+    const report = await compress({
+      output,
+      format: s.defaultFormat,
+      sources: paths,
+      level: s.defaultLevel,
+      zipMethod: s.defaultZipMethod,
+      password: null,
+      encryptNames: false,
+      solid: true,
+      threads: s.threads,
+      volumeSize: null,
+      comment: '',
+      exclude: [],
+      smartStore: s.smartStore,
+      deleteSources: false,
+      rootFolder: null,
+      overwrite: false,
+    });
+    ok = !!report;
+  } catch (e) {
+    reportError(e, t('toast.failed'));
+  }
+  finishStandalone(true, ok);
+}
+
+function finishStandalone(standalone: boolean, ok: boolean) {
+  if (!standalone) return;
+  if (ok) {
+    setTimeout(() => void api.window.close(), 1500);
+  } else {
+    // keep the window open so the error can be read; switch back to a normal window
+    void api.window.setCompact(false);
+    ui.view = 'home';
+  }
+}
