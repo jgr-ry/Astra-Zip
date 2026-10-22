@@ -16,7 +16,6 @@ pub struct T {
     pub open_folder: &'static str,
     pub failed: &'static str,
     pub cancel: &'static str,
-    pub files: &'static str,
 }
 
 pub const ES: T = T {
@@ -31,7 +30,6 @@ pub const ES: T = T {
     open_folder: "¿Abrir la carpeta?",
     failed: "No se pudo extraer.",
     cancel: "Cancelar",
-    files: "archivos",
 };
 
 pub const EN: T = T {
@@ -46,7 +44,6 @@ pub const EN: T = T {
     open_folder: "Open the folder?",
     failed: "Could not extract.",
     cancel: "Cancel",
-    files: "files",
 };
 
 pub const CA: T = T {
@@ -61,7 +58,6 @@ pub const CA: T = T {
     open_folder: "Obrir la carpeta?",
     failed: "No s'ha pogut extreure.",
     cancel: "Cancel·la",
-    files: "arxius",
 };
 
 pub const FR: T = T {
@@ -76,7 +72,6 @@ pub const FR: T = T {
     open_folder: "Ouvrir le dossier ?",
     failed: "Extraction impossible.",
     cancel: "Annuler",
-    files: "fichiers",
 };
 
 pub const DE: T = T {
@@ -91,7 +86,6 @@ pub const DE: T = T {
     open_folder: "Ordner öffnen?",
     failed: "Entpacken fehlgeschlagen.",
     cancel: "Abbrechen",
-    files: "Dateien",
 };
 
 pub const IT: T = T {
@@ -106,7 +100,6 @@ pub const IT: T = T {
     open_folder: "Aprire la cartella?",
     failed: "Impossibile estrarre.",
     cancel: "Annulla",
-    files: "file",
 };
 
 pub const PT: T = T {
@@ -121,7 +114,6 @@ pub const PT: T = T {
     open_folder: "Abrir a pasta?",
     failed: "Não foi possível extrair.",
     cancel: "Cancelar",
-    files: "arquivos",
 };
 
 /// The catalogue for a Windows primary language id.
