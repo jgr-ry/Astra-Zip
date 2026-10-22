@@ -84,7 +84,7 @@ if ($LASTEXITCODE -eq 0) {
 } elseif ($LASTEXITCODE -eq 2) {
   Native { git -C $site symbolic-ref HEAD refs/heads/main }
 } else {
-  Fail "No se pudo conectar con github.com/$Repo: mira .astrazip-dev\publish.log."
+  Fail "No se pudo conectar con github.com/${Repo}: mira .astrazip-dev\publish.log."
 }
 $dest = Join-Path (Join-Path $site 'releases') $version
 if (Test-Path $dest) { Fail "$version ya está publicada. Sube la versión en package.json y Cargo.toml." }
