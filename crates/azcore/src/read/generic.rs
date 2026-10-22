@@ -129,6 +129,7 @@ pub(crate) fn add_missing_dirs(entries: &mut Vec<Entry>) {
 }
 
 /// A reader that checks a CRC-32 when it reaches the end.
+#[allow(dead_code)] // for the CAB/ARJ/LZH readers
 pub(crate) struct Crc32Check<R> {
     inner: R,
     hasher: crc32fast::Hasher,
@@ -136,6 +137,7 @@ pub(crate) struct Crc32Check<R> {
     remaining: u64,
 }
 
+#[allow(dead_code)]
 impl<R: Read> Crc32Check<R> {
     pub fn new(inner: R, size: u64, expected: u32) -> Self {
         Crc32Check { inner, hasher: crc32fast::Hasher::new(), expected, remaining: size }
