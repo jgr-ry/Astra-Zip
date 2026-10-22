@@ -10,6 +10,8 @@ on these open-source libraries, each under its own licence:
 | [sevenz-rust2](https://crates.io/crates/sevenz-rust2) | Reading and writing 7z | Apache-2.0 |
 | [UnRAR](https://www.rarlab.com/rar_add.htm) via [unrar](https://crates.io/crates/unrar) | Extracting RAR (never creating) | UnRAR licence (licenses/UnRAR.txt) · MIT/Apache-2.0 |
 | [tar](https://crates.io/crates/tar) | TAR | MIT/Apache-2.0 |
+| [delharc](https://crates.io/crates/delharc) | Reading LZH/LHA | MIT/Apache-2.0 |
+| [lzxd](https://crates.io/crates/lzxd) | LZX in CAB files | MIT/Apache-2.0 |
 | [flate2](https://crates.io/crates/flate2) + [zlib-rs](https://crates.io/crates/zlib-rs) | Deflate / gzip | MIT/Apache-2.0 · Zlib |
 | [liblzma](https://crates.io/crates/liblzma) (xz-utils) | LZMA2 / XZ | MIT/Apache-2.0 · 0BSD |
 | [bzip2](https://crates.io/crates/bzip2) | BZip2 | MIT/Apache-2.0 · bzip2 |

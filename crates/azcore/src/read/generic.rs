@@ -128,6 +128,36 @@ pub(crate) fn add_missing_dirs(entries: &mut Vec<Entry>) {
     }
 }
 
+/// Names from formats with no encoding flag (ARJ, LZH, CAB): UTF-8 when the
+/// bytes are valid UTF-8 (Unix tools store names as they are), else the
+/// Windows ANSI code page (1252) or the DOS one (437).
+pub(crate) fn legacy_name(raw: &[u8], ansi: bool) -> String {
+    if let Ok(s) = std::str::from_utf8(raw) {
+        return s.to_string();
+    }
+    if !ansi {
+        return crate::zipw::raw::decode_name(raw, false);
+    }
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ',
+        '\u{9D}', 'ž', 'Ÿ',
+    ];
+    raw.iter().map(|&b| if (0x80..0xA0).contains(&b) { HIGH[(b - 0x80) as usize] } else { b as char }).collect()
+}
+
+/// Reads as much of `buf` as the source has at `pos`.
+pub(crate) fn read_at_most(src: &crate::source::Source, pos: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        let got = src.read_at(pos + n as u64, &mut buf[n..])?;
+        if got == 0 {
+            break;
+        }
+        n += got;
+    }
+    Ok(n)
+}
+
 /// A reader that checks a CRC-32 when it reaches the end.
 #[allow(dead_code)] // for the CAB/ARJ/LZH readers
 pub(crate) struct Crc32Check<R> {
