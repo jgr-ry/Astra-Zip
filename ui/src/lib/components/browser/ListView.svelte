@@ -10,6 +10,7 @@
   import { ratio } from '../../util/format';
   import { kindLabel } from './kindLabel';
   import { activate, armDragOut, contextMenuFor } from './browserActions';
+  import { marqueeAllowed, startMarquee, type Rect } from './marquee';
   import type { SortKey } from '../../util/tree';
 
   let { onfocusitem }: { onfocusitem?: () => void } = $props();
@@ -106,6 +107,41 @@
   }
 
   const selectedIdx = $derived(new Set(items.map((n, i) => (archive.selection.has(n.path) ? i : -1)).filter((i) => i >= 0)));
+
+  // ───── rubber-band selection ─────
+  let body: HTMLDivElement;
+  let band = $state<Rect | null>(null);
+
+  function rowsUnder(r: Rect): string[] {
+    const top = (body.offsetParent as HTMLElement | null)?.offsetTop ?? 0;
+    const y0 = top + body.offsetTop;
+    const first = Math.max(0, Math.floor((r.y - y0) / ROW));
+    const last = Math.min(items.length - 1, Math.floor((r.y + r.h - y0) / ROW));
+    const out: string[] = [];
+    for (let i = first; i <= last; i++) out.push(items[i].path);
+    return out;
+  }
+
+  function marquee(e: PointerEvent, onEmpty: boolean) {
+    if (!marqueeAllowed(e)) return;
+    startMarquee(e, { scroller, hits: rowsUnder, show: (r) => (band = r) }, onEmpty);
+  }
+
+  /** On a row: the name and icon drag the files out; the rest of the row starts a selection rectangle. */
+  function rowDown(e: PointerEvent, n: Node) {
+    const onName = (e.target as Element).closest('.name, .arc-icon, .file-icon');
+    if (onName) armDragOut(e, n);
+    else marquee(e, false);
+  }
+
+  /** Empty space below or around the rows (not the header, not the scrollbars). */
+  function listDown(e: PointerEvent) {
+    const target = e.target as Element;
+    if (target.closest('.tr, .head')) return;
+    const b = scroller.getBoundingClientRect();
+    if (e.clientX - b.left >= scroller.clientWidth || e.clientY - b.top >= scroller.clientHeight) return;
+    marquee(e, true);
+  }
 </script>
 
 <div
@@ -114,6 +150,7 @@
   bind:clientHeight={viewH}
   onscroll={() => (scrollTop = scroller.scrollTop)}
   oncontextmenu={(e) => ctx(e, null)}
+  onpointerdown={listDown}
   role="presentation"
 >
   <div class="inner" style:min-width="{totalWidth}px">
@@ -144,7 +181,7 @@
       {/each}
     </div>
 
-    <div class="body" role="rowgroup" style:height="{items.length * ROW}px">
+    <div class="body" role="rowgroup" bind:this={body} style:height="{items.length * ROW}px">
       {#each visible as n, k (n.path)}
         {@const i = start + k}
         {@const sel = selectedIdx.has(i)}
@@ -164,7 +201,7 @@
           tabindex="-1"
           onkeydown={undefined}
           onclick={(e) => click(e, n)}
-          onpointerdown={(e) => armDragOut(e, n)}
+          onpointerdown={(e) => rowDown(e, n)}
           ondragstart={(e) => e.preventDefault()}
           ondblclick={() => dbl(n)}
           oncontextmenu={(e) => {
@@ -208,9 +245,22 @@
       {/each}
     </div>
   </div>
+  {#if band}
+    <div class="band" style:left="{band.x}px" style:top="{band.y}px" style:width="{band.w}px" style:height="{band.h}px"></div>
+  {/if}
 </div>
 
 <style>
+  .band {
+    position: absolute;
+    z-index: 3;
+    pointer-events: none;
+    border: 1px solid var(--accent);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    /* a light inner line keeps it visible over already-selected rows */
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  }
   .list {
     position: relative;
     flex: 1;

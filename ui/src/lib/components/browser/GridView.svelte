@@ -6,6 +6,7 @@
   import { kindOfName } from '../../util/filetypes';
   import { extension, type Node } from '../../util/tree';
   import { activate, armDragOut, contextMenuFor } from './browserActions';
+  import { marqueeAllowed, startMarquee, type Rect } from './marquee';
 
   let { columns = $bindable(1) }: { columns?: number } = $props();
 
@@ -28,6 +29,29 @@
     archive.select(n.path, e.shiftKey ? 'range' : e.ctrlKey || e.metaKey ? 'toggle' : 'single');
   }
 
+  // ───── rubber-band selection ─────
+  let band = $state<Rect | null>(null);
+
+  function cellsUnder(r: Rect): string[] {
+    const b = scroller.getBoundingClientRect();
+    const out: string[] = [];
+    for (const el of scroller.querySelectorAll<HTMLElement>('.cell')) {
+      const c = el.getBoundingClientRect();
+      const x = c.left - b.left + scroller.scrollLeft;
+      const y = c.top - b.top + scroller.scrollTop;
+      if (x < r.x + r.w && x + c.width > r.x && y < r.y + r.h && y + c.height > r.y && el.dataset.path) out.push(el.dataset.path);
+    }
+    return out;
+  }
+
+  /** Empty space between and around the icons starts a selection rectangle. */
+  function gridDown(e: PointerEvent) {
+    if (!marqueeAllowed(e) || (e.target as Element).closest('.cell')) return;
+    const b = scroller.getBoundingClientRect();
+    if (e.clientX - b.left >= scroller.clientWidth || e.clientY - b.top >= scroller.clientHeight) return;
+    startMarquee(e, { scroller, hits: cellsUnder, show: (r) => (band = r) }, true);
+  }
+
   function ctx(e: MouseEvent, n: Node | null) {
     e.preventDefault();
     e.stopPropagation();
@@ -42,6 +66,7 @@
   bind:this={scroller}
   bind:clientWidth={width}
   oncontextmenu={(e) => ctx(e, null)}
+  onpointerdown={gridDown}
   role="presentation"
 >
   <div class="cells" role="listbox" aria-multiselectable="true" aria-label={t('browser.viewGrid')} style:grid-template-columns="repeat({columns}, 1fr)">
@@ -74,10 +99,24 @@
       </div>
     {/each}
   </div>
+  {#if band}
+    <div class="band" style:left="{band.x}px" style:top="{band.y}px" style:width="{band.w}px" style:height="{band.h}px"></div>
+  {/if}
 </div>
 
 <style>
+  .band {
+    position: absolute;
+    z-index: 3;
+    pointer-events: none;
+    border: 1px solid var(--accent);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    /* a light inner line keeps it visible over already-selected rows */
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  }
   .grid {
+    position: relative;
     flex: 1;
     overflow: auto;
     min-height: 0;

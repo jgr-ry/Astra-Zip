@@ -39,6 +39,7 @@ La app tiene su propio logo. Cada formato tiene también su propio icono en el E
 | Menú contextual del Explorador | ✓ submenú con iconos y nombres reales | ✓ igual: «Extraer en "Fotos\\"», «Añadir a "Fotos.zip"», con iconos |
 | Hacerse app predeterminada | ✓ (casillas de asociación) | ✓ casillas y un botón «Hacer predeterminada»; si Windows pide confirmarlo, abre Configuración en la página de Astra Zip y marca los formatos que Windows abre con otra app |
 | Arrastrar al Explorador | ✓ | ✓ |
+| Seleccionar con un recuadro arrastrando | ✓ | ✓ en lista e iconos, con Ctrl/Mayús y desplazamiento automático |
 | Abrir un comprimido dentro de otro | ✓ | ✓ |
 | Extraer varios archivos a la vez | ✓ | ✓, cada uno en su carpeta |
 | Borrar el comprimido o los originales al terminar | ✓ | ✓, y solo tras comprobar el resultado |
