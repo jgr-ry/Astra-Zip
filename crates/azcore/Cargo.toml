@@ -42,6 +42,9 @@ globset = "0.4"
 time = { version = "0.3", features = ["local-offset"] }
 tempfile = "3"
 parking_lot = "0.12"
+# LHA/LZH (lh0-lh7, lhx, lz4/lz5/lzs, pm0-pm2) and the LZX of Microsoft Cabinet files.
+delharc = { version = "0.8", default-features = false, features = ["std", "lh1", "lhx", "lz", "pm"] }
+lzxd = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
