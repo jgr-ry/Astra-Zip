@@ -37,17 +37,19 @@ pub(crate) fn decoder(src: &Arc<Source>, fmt: Format, threads: usize) -> Result<
             // Multi-threaded decoding when the file was written in blocks (xz -T, Astra Zip).
             let stream = liblzma::stream::MtStreamBuilder::new()
                 .threads(threads.clamp(1, 64) as u32)
-                .memlimit_threading(u64::MAX / 2)
-                .memlimit_stop(u64::MAX)
+                .memlimit_threading(1 << 30)
+                // Real xz files need at most ~1.5 GiB (a 1.5 GiB dictionary); a file
+                // asking for more is hostile, not big.
+                .memlimit_stop(3 << 30)
                 .decoder()
-                .or_else(|_| liblzma::stream::Stream::new_stream_decoder(u64::MAX, liblzma::stream::CONCATENATED))
+                .or_else(|_| liblzma::stream::Stream::new_stream_decoder(3 << 30, liblzma::stream::CONCATENATED))
                 .map_err(|e| Error::Other(e.to_string()))?;
             Box::new(liblzma::bufread::XzDecoder::new_stream(raw, stream))
         }
         Format::TarBz2 | Format::Bz2 => Box::new(bzip2::bufread::MultiBzDecoder::new(raw)),
         Format::TarZst | Format::Zst => {
             let mut d = zstd::stream::read::Decoder::with_buffer(raw)?;
-            d.window_log_max(31)?;
+            d.window_log_max(30)?;
             Box::new(d)
         }
         _ => return Err(Error::NotAnArchive),
@@ -65,7 +67,7 @@ impl TarReader {
             let raw = item.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let path = normalize_path(&raw);
             let kind = h.entry_type();
-            if path.is_empty() || !(kind.is_file() || kind.is_dir() || kind.is_symlink() || kind.is_hard_link() || kind == tar::EntryType::Continuous) {
+            if path.is_empty() || !(kind.is_file() || kind.is_dir() || kind.is_symlink() || kind.is_hard_link() || kind == tar::EntryType::Continuous || kind.is_gnu_sparse()) {
                 continue;
             }
             if kind.is_hard_link() {

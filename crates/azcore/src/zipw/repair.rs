@@ -131,38 +131,47 @@ pub fn repair_zip(input: &Path, output: &Path, keep_damaged: bool, progress: &Pr
     let w = out.finish(b"")?;
     drop(w);
     tmp.persist(output).map_err(|e| Error::at(output, e.error))?;
+    crate::util::normal_permissions(output);
     report.output = output.to_string_lossy().into_owned();
     Ok(report)
 }
 
-/// Finds local headers by scanning the whole file.
+/// Finds local headers by scanning the whole file once: every signature in
+/// a chunk is tried before the next chunk is read.
 fn scan(src: &Arc<Source>, progress: &Progress) -> Result<Vec<CdEntry>> {
+    const CHUNK: usize = 4 << 20;
     let mut found = Vec::new();
     let len = src.len();
-    let mut pos = 0u64;
     let sig = SIG_LOCAL.to_le_bytes();
-    let mut buf = vec![0u8; 4 << 20];
-    'outer: while pos + 30 <= len {
+    let mut pos = 0u64;
+    while pos + 30 <= len {
         progress.check()?;
-        // Find the next signature from `pos`.
-        let chunk = read_at(src, pos, buf.len())?;
-        buf[..chunk.len()].copy_from_slice(&chunk);
-        let Some(rel) = chunk.windows(4).position(|w| w == sig) else {
-            if chunk.len() < 4 {
-                break;
-            }
-            pos += (chunk.len() - 3) as u64;
-            continue;
-        };
-        let at = pos + rel as u64;
-        match parse_local(src, at)? {
-            Some((entry, next)) => {
-                found.push(entry);
-                pos = next;
-                continue 'outer;
-            }
-            None => pos = at + 1,
+        let chunk = read_at(src, pos, CHUNK)?;
+        if chunk.len() < 4 {
+            break;
         }
+        let mut i = 0;
+        let mut jumped = None;
+        while i + 4 <= chunk.len() {
+            if chunk[i..i + 4] == sig {
+                if let Some((entry, next)) = parse_local(src, pos + i as u64)? {
+                    found.push(entry);
+                    progress.set_current(&String::from_utf8_lossy(&found.last().map(|e: &CdEntry| e.h.name.clone()).unwrap_or_default()));
+                    if next > pos + chunk.len() as u64 {
+                        jumped = Some(next);
+                        break;
+                    }
+                    i = (next - pos) as usize;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        pos = match jumped {
+            Some(n) => n,
+            // Overlap by 3 bytes so a signature across the boundary is seen.
+            None => pos + (chunk.len() as u64).saturating_sub(3).max(1),
+        };
     }
     Ok(found)
 }

@@ -156,6 +156,13 @@ pub fn suggested_output(sources: &[PathBuf], format: Format) -> PathBuf {
     crate::paths::unique_path(&dir.join(format!("{stem}.{}", format.extension())))
 }
 
+fn unique_output(p: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let parent = p.parent().unwrap_or(Path::new(""));
+    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("archive");
+    let (stem, ext) = crate::paths::split_ext(name);
+    (2..).map(|i| parent.join(format!("{stem} ({i}){ext}"))).find(|c| !taken(c)).expect("a free name")
+}
+
 /// Creates an archive. Writes to a temporary file next to the output and
 /// renames it at the end, so a cancelled or failed run leaves nothing behind.
 pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport> {
@@ -169,7 +176,14 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     if opts.sources.is_empty() {
         return Err(Error::Other("nothing to compress".into()));
     }
-    let output = if opts.overwrite || !opts.output.exists() { opts.output.clone() } else { crate::paths::unique_path(&opts.output) };
+    // Compressing a file onto itself would destroy it.
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if opts.output.is_dir() || opts.sources.iter().any(|s| canon(s) == canon(&opts.output)) {
+        return Err(Error::Other("the archive can't replace one of the files being compressed; choose another name".into()));
+    }
+    // A name is taken if the archive, or the first piece of a split set, exists.
+    let taken = |p: &Path| p.exists() || crate::volumes::piece(p, 1).exists();
+    let output = if opts.overwrite || !taken(&opts.output) { opts.output.clone() } else { unique_output(&opts.output, taken) };
     let dir = output.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     fs::create_dir_all(&dir).map_err(|e| Error::at(&dir, e))?;
 
@@ -180,6 +194,9 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     }
     progress.set_totals(collected.bytes, collected.files);
     progress.set_phase("compress");
+    // What "delete the originals" may delete: exactly what went into the archive.
+    let added_files: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.path.clone()).collect() } else { Vec::new() };
+    let added_dirs: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.dir_path.clone()).collect() } else { Vec::new() };
 
     let tmp = tempfile::Builder::new().prefix(".astrazip-").suffix(".part").tempfile_in(&dir).map_err(|e| Error::at(&dir, e))?;
     let file = tmp.reopen().map_err(|e| Error::at(tmp.path(), e))?;
@@ -205,10 +222,13 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
         _ => unreachable!(),
     }
     progress.check()?;
-    if opts.overwrite && output.exists() {
-        let _ = fs::remove_file(&output);
+    if opts.overwrite {
+        // Pieces of an earlier split would otherwise be read as part of this one.
+        crate::volumes::remove_pieces(&output);
     }
+    // persist replaces atomically (also on Windows): the old file stays intact until the new one is complete.
     tmp.persist(&output).map_err(|e| Error::at(&output, e.error))?;
+    crate::util::normal_permissions(&output);
 
     let mut volumes = vec![output.clone()];
     if let Some(size) = opts.volume_size.filter(|s| *s > 0) {
@@ -224,9 +244,17 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
         if !report.failed.is_empty() {
             return Err(Error::Corrupt("the new archive did not verify; sources were kept".into()));
         }
-        for s in &opts.sources {
-            let r = if s.is_dir() { fs::remove_dir_all(s) } else { fs::remove_file(s) };
-            r.map_err(|e| Error::at(s, e))?;
+        let keep: Vec<PathBuf> = volumes.iter().map(|v| canon(v)).collect();
+        for f in &added_files {
+            if !keep.contains(&canon(f)) {
+                fs::remove_file(f).map_err(|e| Error::at(f, e))?;
+            }
+        }
+        // Folders only when empty now (excluded files, or the archive itself, stay).
+        let mut dirs = added_dirs;
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        for d in dirs {
+            let _ = fs::remove_dir(&d);
         }
     }
     let first = volumes[0].clone();

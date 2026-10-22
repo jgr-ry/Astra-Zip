@@ -71,3 +71,13 @@ pub fn is_precompressed(name: &str) -> bool {
         None => false,
     }
 }
+
+/// Temp files are created private (0600 on Unix); a finished archive gets the
+/// usual permissions (0644 minus the umask's intent), like any saved file.
+pub fn normal_permissions(_p: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(_p, std::fs::Permissions::from_mode(0o644));
+    }
+}

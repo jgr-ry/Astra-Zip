@@ -82,6 +82,12 @@ fn edit_zip(path: &Path, ops: &[EditOp], opts: &EditOptions, progress: &Progress
     let (entries, comment) = raw::read_central(&src)?;
     let mut comment = String::from_utf8_lossy(&comment).into_owned();
     let encrypted = entries.iter().any(|e| e.h.flags & 1 != 0);
+    if encrypted && ops.iter().any(|o| matches!(o, EditOp::Add { .. })) {
+        // New files must get the same password, and it must be the right one.
+        let pw = opts.password.as_deref().filter(|p| !p.is_empty()).ok_or(Error::PasswordRequired)?;
+        let mut check = Archive::open(path, None)?;
+        check.set_password(Some(pw))?;
+    }
 
     let mut items: Vec<Item> = entries
         .into_iter()
@@ -168,6 +174,7 @@ fn now() -> i64 {
 fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> Result<()> {
     // Windows can't rename over a file that is open; our readers are closed by now.
     tmp.persist(path).map_err(|e| Error::at(path, e.error))?;
+    crate::util::normal_permissions(path);
     Ok(())
 }
 
@@ -175,14 +182,18 @@ fn edit_rebuild(path: &Path, fmt: Format, ops: &[EditOp], opts: &EditOptions, pr
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let work = tempfile::Builder::new().prefix(".astrazip-edit-").tempdir_in(dir).map_err(|e| Error::at(dir, e))?;
     let root = work.path().join("content");
-    let mut solid = true;
-    {
+    let (solid, encrypt_names) = {
         progress.set_phase("extract");
         let mut a = Archive::open(path, opts.password.as_deref())?;
-        solid = solid && a.info().solid;
+        let info = a.info();
         let eo = ExtractOptions { dest: root.clone(), overwrite: Overwrite::Replace, threads: opts.threads, ..Default::default() };
-        a.extract(&eo, None, progress)?;
-    }
+        let report = a.extract(&eo, None, progress)?;
+        // Rebuilding from a partial copy would silently drop files: refuse.
+        if !report.warnings.is_empty() || report.skipped > 0 {
+            return Err(Error::Corrupt(format!("some files could not be read, so the archive was left untouched ({})", report.warnings.join("; "))));
+        }
+        (info.solid, info.encrypted_names)
+    };
     progress.reset_done();
     fs::create_dir_all(&root)?;
     for op in ops {
@@ -238,19 +249,28 @@ fn edit_rebuild(path: &Path, fmt: Format, ops: &[EditOp], opts: &EditOptions, pr
         level: opts.level,
         password: opts.password.clone(),
         solid,
+        encrypt_names,
         threads: opts.threads,
         smart_store: opts.smart_store,
         overwrite: true,
         ..Default::default()
     };
     create(&co, progress)?;
-    // Same folder, so this is a rename, not a copy.
-    fs::rename(&out, path).or_else(|_| fs::copy(&out, path).map(|_| ())).map_err(|e| Error::at(path, e))?;
+    // Same folder, so an atomic rename: never a copy over the original.
+    fs::rename(&out, path).map_err(|e| Error::at(path, e))?;
+    crate::util::normal_permissions(path);
     Ok(())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    let meta = fs::metadata(from).map_err(|e| Error::at(from, e))?;
+    let meta = fs::symlink_metadata(from).map_err(|e| Error::at(from, e))?;
+    if meta.file_type().is_symlink() {
+        // Links to files are copied as files; links to folders are skipped (they can loop).
+        if fs::metadata(from).is_ok_and(|m| m.is_file()) {
+            fs::copy(from, to).map_err(|e| Error::at(from, e))?;
+        }
+        return Ok(());
+    }
     if meta.is_dir() {
         fs::create_dir_all(to)?;
         for e in fs::read_dir(from)?.flatten() {

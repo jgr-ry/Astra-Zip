@@ -114,7 +114,8 @@ impl SevenZReader {
 
     /// Decodes the blocks holding wanted files, calling `each` for every
     /// wanted file (by entry index). Blocks run in parallel.
-    fn for_wanted<F>(&self, wanted: &[bool], threads: usize, progress: &Progress, each: F) -> Result<()>
+    /// Returns the damaged files (name, problem); other errors abort.
+    fn for_wanted<F>(&self, wanted: &[bool], threads: usize, progress: &Progress, each: F) -> Result<Vec<(String, String)>>
     where
         F: Fn(usize, &mut dyn Read) -> Result<()> + Sync,
     {
@@ -133,45 +134,71 @@ impl SevenZReader {
         let pw = self.pw();
         let files_ptr = a.files.as_ptr() as usize;
         let size = std::mem::size_of::<ArchiveEntry>();
-        let failure: Mutex<Option<Error>> = Mutex::new(None);
+        let fatal: Mutex<Option<Error>> = Mutex::new(None);
+        let damaged: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
         let encrypted = self.encrypted;
 
         let run = |b: usize| {
-            if progress.is_cancelled() || failure.lock().is_some() {
+            if progress.is_cancelled() || fatal.lock().is_some() {
                 return;
             }
             let last_wanted = last_in_block[b];
             let mut source = self.src.reader();
-            let mut ours: Option<Error> = None;
+            let mut ours: Option<(usize, Error)> = None;
             let mut first = true;
+            let mut current = usize::MAX;
+            let mut processed: Vec<usize> = Vec::new();
             let res = BlockDecoder::new(per_block_threads, b, a, &pw, &mut source).for_each_entries(&mut |f: &ArchiveEntry, r: &mut dyn Read| {
                 let idx = (f as *const ArchiveEntry as usize - files_ptr) / size;
+                current = idx;
                 let was_first = std::mem::replace(&mut first, false);
                 let result = if wanted.get(idx).copied().unwrap_or(false) {
                     each(idx, r)
                 } else {
                     // Solid data: what we don't want still has to be read past.
-                    io::copy(r, &mut io::sink()).map(|_| ()).map_err(|e| map_read_error(e, &f.name))
+                    io::copy(&mut super::SourceErrors(r), &mut io::sink()).map(|_| ()).map_err(|e| map_read_error(e, &f.name))
                 };
                 if let Err(e) = result {
-                    ours = Some(match e {
-                        Error::Corrupt(_) if encrypted && was_first => Error::WrongPassword,
-                        e => e,
-                    });
+                    ours = Some((
+                        idx,
+                        match e {
+                            Error::Corrupt(_) if encrypted && was_first => Error::WrongPassword,
+                            e => e,
+                        },
+                    ));
                     return Ok(false);
                 }
+                processed.push(idx);
                 Ok(Some(idx) != last_wanted)
             });
             let err = match (ours, res) {
                 (Some(e), _) => Some(e),
-                (None, Err(e)) => Some(match Error::from(e) {
-                    Error::Corrupt(_) if encrypted => Error::WrongPassword,
-                    e => e,
-                }),
+                (None, Err(e)) => Some((
+                    current,
+                    match Error::from(e) {
+                        Error::Corrupt(_) | Error::Io(_) if encrypted && processed.is_empty() => Error::WrongPassword,
+                        // A decoder failing mid-block is damaged data.
+                        Error::Io(io) => Error::Corrupt(io.to_string()),
+                        e => e,
+                    },
+                )),
                 _ => None,
             };
-            if let Some(e) = err {
-                failure.lock().get_or_insert(e);
+            match err {
+                // Damage stays inside its block: report it, the other blocks go on.
+                Some((at, Error::Corrupt(m))) => {
+                    let mut d = damaged.lock();
+                    d.push((at, m));
+                    for (i, blk) in a.stream_map.file_block_index.iter().enumerate() {
+                        if *blk == Some(b) && i != at && wanted.get(i).copied().unwrap_or(false) && !processed.contains(&i) {
+                            d.push((i, "not read: an earlier file in the same solid block is damaged".into()));
+                        }
+                    }
+                }
+                Some((_, e)) => {
+                    fatal.lock().get_or_insert(e);
+                }
+                None => {}
             }
         };
 
@@ -182,10 +209,12 @@ impl SevenZReader {
             blocks.iter().for_each(|&b| run(b));
         }
         progress.check()?;
-        match failure.into_inner() {
-            Some(e) => Err(e),
-            None => Ok(()),
+        if let Some(e) = fatal.into_inner() {
+            return Err(e);
         }
+        let mut d = damaged.into_inner();
+        d.sort_by_key(|(i, _)| *i);
+        Ok(d.into_iter().map(|(i, m)| (a.files.get(i).map(|f| f.name.clone()).unwrap_or_default(), m)).collect())
     }
 }
 
@@ -254,23 +283,9 @@ impl Reader for SevenZReader {
                 }
             }
         }
-        let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
-        let res = self.for_wanted(&wanted, ctx.threads, ctx.progress, |idx, r| {
-            let t = plan.get(idx).expect("planned");
-            match write_file(t, r, ctx) {
-                Err(Error::Corrupt(m)) => {
-                    errors.lock().push(m);
-                    // A broken file inside a solid block breaks the stream: stop that block.
-                    Err(Error::Corrupt(String::new()))
-                }
-                other => other,
-            }
-        });
-        ctx.report.lock().warnings.extend(errors.into_inner());
-        match res {
-            Err(Error::Corrupt(m)) if m.is_empty() => Ok(()),
-            other => other,
-        }
+        let damaged = self.for_wanted(&wanted, ctx.threads, ctx.progress, |idx, r| write_file(plan.get(idx).expect("planned"), r, ctx))?;
+        ctx.report.lock().warnings.extend(damaged.into_iter().map(|(name, m)| format!("{name}: {m}")));
+        Ok(())
     }
 
     fn test(&mut self, progress: &Progress) -> Result<TestReport> {
@@ -290,11 +305,7 @@ impl Reader for SevenZReader {
             Ok(())
         });
         let mut rep = report.into_inner();
-        match res {
-            Ok(()) => {}
-            Err(Error::Corrupt(m)) => rep.failed.push(TestFailure { path: String::new(), error: m }),
-            Err(e) => return Err(e),
-        }
+        rep.failed.extend(res?.into_iter().map(|(path, error)| TestFailure { path, error }));
         rep.ok += self.archive.files.iter().filter(|f| !f.is_directory && !(f.has_stream && f.size > 0)).count() as u64;
         Ok(rep)
     }
@@ -310,14 +321,18 @@ impl Reader for SevenZReader {
         wanted[index] = true;
         let out = Mutex::new(Vec::new());
         let progress = Progress::new();
-        self.for_wanted(&wanted, super::threads(0), &progress, |idx, r| {
+        let res = self.for_wanted(&wanted, super::threads(0), &progress, |idx, r| {
             let data = read_limited(r, limit).map_err(|e| map_read_error(e, &self.archive.files[idx].name))?;
             // The rest of the entry must still be consumed for the CRC check
             // to be skipped cleanly; nothing follows it that we need.
             *out.lock() = data;
             Err(Error::Cancelled)
-        })
-        .or_else(|e| if matches!(e, Error::Cancelled) { Ok(()) } else { Err(e) })?;
-        Ok(out.into_inner())
+        });
+        match res {
+            Err(Error::Cancelled) | Ok(_) if !out.lock().is_empty() || self.archive.files[index].size == 0 => Ok(out.into_inner()),
+            Ok(d) if !d.is_empty() => Err(Error::Corrupt(d[0].1.clone())),
+            Err(Error::Cancelled) | Ok(_) => Ok(out.into_inner()),
+            Err(e) => Err(e),
+        }
     }
 }

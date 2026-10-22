@@ -87,7 +87,7 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
     let mut plan = Plan { targets: vec![None; max_index], ..Default::default() };
     let base = opts.base.as_deref().map(|b| b.trim_matches('/')).filter(|b| !b.is_empty());
     let mut sticky: Option<ConflictChoice> = None;
-    let mut claimed: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut claimed: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for e in entries {
         if !selected(&e.path, &opts.selection) {
@@ -122,7 +122,7 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
         if !e.is_dir {
             // Two entries landing on the same name (duplicates in the archive,
             // or flattening): the later one gets a new name, never clobbers.
-            if claimed.contains(&target.path) {
+            if claimed.contains(&key(&target.path)) {
                 target.path = unique_claimed(&target.path, &claimed);
             } else if let Ok(meta) = fs::symlink_metadata(&target.path) {
                 if meta.is_dir() {
@@ -169,7 +169,7 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
                     }
                 }
             }
-            claimed.insert(target.path.clone());
+            claimed.insert(key(&target.path));
             plan.bytes += e.size;
             plan.files += 1;
         }
@@ -178,13 +178,23 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
     Ok(plan)
 }
 
-fn unique_claimed(p: &std::path::Path, claimed: &std::collections::HashSet<PathBuf>) -> PathBuf {
+/// Windows and macOS file names ignore case: "Readme" and "README" are one file there.
+fn key(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(any(windows, target_os = "macos")) {
+        s.to_lowercase()
+    } else {
+        s.into_owned()
+    }
+}
+
+fn unique_claimed(p: &std::path::Path, claimed: &std::collections::HashSet<String>) -> PathBuf {
     let parent = p.parent().unwrap_or(std::path::Path::new(""));
     let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("file");
     let (stem, ext) = crate::paths::split_ext(name);
     for i in 2.. {
         let c = parent.join(format!("{stem} ({i}){ext}"));
-        if !c.exists() && !claimed.contains(&c) {
+        if !c.exists() && !claimed.contains(&key(&c)) {
             return c;
         }
     }

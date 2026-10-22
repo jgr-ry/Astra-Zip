@@ -12,6 +12,22 @@ use crate::{
     progress::Progress,
 };
 
+/// `x.zip` → `x.zip.001` for n = 1.
+pub fn piece(path: &Path, n: u32) -> PathBuf {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("archive");
+    path.with_file_name(format!("{name}.{n:03}"))
+}
+
+/// Removes `x.zip.001`, `.002`… left from an earlier split of the same name.
+pub fn remove_pieces(path: &Path) {
+    for n in 1..=999 {
+        let p = piece(path, n);
+        if fs::remove_file(&p).is_err() && !p.exists() && n > 1 {
+            break;
+        }
+    }
+}
+
 /// Splits `path` into pieces of `size` bytes and removes the original.
 /// Returns the pieces in order. A file smaller than `size` stays whole.
 pub fn split(path: &Path, size: u64, progress: &Progress) -> Result<Vec<PathBuf>> {
@@ -28,7 +44,8 @@ pub fn split(path: &Path, size: u64, progress: &Progress) -> Result<Vec<PathBuf>
     while left > 0 {
         progress.check()?;
         let part = path.with_file_name(format!("{name}.{n:03}"));
-        let mut w = BufWriter::with_capacity(1 << 20, File::create(&part).map_err(|e| Error::at(&part, e))?);
+        let tmp_part = path.with_file_name(format!(".{name}.{n:03}.part"));
+        let mut w = BufWriter::with_capacity(1 << 20, File::create(&tmp_part).map_err(|e| Error::at(&tmp_part, e))?);
         let mut remaining = size.min(left);
         while remaining > 0 {
             let want = remaining.min(buf.len() as u64) as usize;
@@ -38,10 +55,21 @@ pub fn split(path: &Path, size: u64, progress: &Progress) -> Result<Vec<PathBuf>
             left -= want as u64;
         }
         w.flush().map_err(|e| Error::at(&part, e))?;
+        drop(w);
+        fs::rename(&tmp_part, &part).map_err(|e| Error::at(&part, e))?;
+        crate::util::normal_permissions(&part);
         parts.push(part);
         n += 1;
     }
     drop(r);
+    // Higher-numbered pieces from an older, longer split don't belong to this set.
+    for k in n..=999 {
+        let stale = path.with_file_name(format!("{name}.{k:03}"));
+        if !stale.exists() {
+            break;
+        }
+        let _ = fs::remove_file(stale);
+    }
     fs::remove_file(path).map_err(|e| Error::at(path, e))?;
     Ok(parts)
 }

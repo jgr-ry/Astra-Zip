@@ -110,6 +110,12 @@ pub(crate) struct Ctx<'a> {
     pub report: &'a Mutex<ExtractReport>,
     pub keep_broken: bool,
     pub threads: usize,
+    /// Symbolic links, created only after every file is written (a link
+    /// made earlier could redirect a later write outside the destination).
+    pub links: Mutex<Vec<(PathBuf, String, String)>>,
+    /// The archive's "downloaded from the internet" mark (Windows), copied to
+    /// every extracted file so SmartScreen and Office Protected View still apply.
+    pub zone: Option<Vec<u8>>,
 }
 
 /// An open archive.
@@ -175,8 +181,10 @@ impl Archive {
             report.lock().dirs += 1;
         }
         progress.set_phase("extract");
-        let ctx = Ctx { progress, report: &report, keep_broken: opts.keep_broken, threads: threads(opts.threads) };
+        let ctx =
+            Ctx { progress, report: &report, keep_broken: opts.keep_broken, threads: threads(opts.threads), links: Mutex::new(Vec::new()), zone: zone_identifier(&self.path) };
         self.reader.extract(&plan, &ctx)?;
+        create_links(&opts.dest, &ctx);
         // Folder times last: writing files inside a folder bumps its mtime.
         for t in plan.targets.iter().flatten().filter(|t| t.is_dir) {
             if let Some(m) = t.modified {
@@ -234,12 +242,16 @@ pub(crate) fn write_file(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Res
         return write_symlink(target, data, ctx);
     }
     ctx.progress.set_current(&target.archive_path);
-    if target.replace {
+    // Never write through a link that is already there: replace the link itself.
+    if fs::symlink_metadata(&target.path).is_ok_and(|m| m.file_type().is_symlink()) {
+        fs::remove_file(&target.path).map_err(|e| Error::at(&target.path, e))?;
+    } else if target.replace {
         clear_readonly(&target.path);
     }
-    let file = fs::File::create(&target.path).map_err(|e| Error::at(&target.path, e))?;
+    let file = if target.replace { fs::File::create(&target.path) } else { fs::OpenOptions::new().write(true).create_new(true).open(&target.path) }
+        .map_err(|e| Error::at(&target.path, e))?;
     let mut w = ProgressWriter::new(io::BufWriter::with_capacity(512 * 1024, file), ctx.progress);
-    let res = copy_big(data, &mut w).and_then(|n| {
+    let res = copy_big(&mut SourceErrors(data), &mut w).and_then(|n| {
         use std::io::Write;
         w.flush()?;
         Ok(n)
@@ -253,6 +265,7 @@ pub(crate) fn write_file(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Res
             }
             drop(file);
             set_mode(&target.path, target.mode);
+            mark_zone(&target.path, ctx.zone.as_deref());
             let mut r = ctx.report.lock();
             r.files += 1;
             r.bytes += n;
@@ -266,6 +279,24 @@ pub(crate) fn write_file(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Res
             }
             Err(map_read_error(e, &target.archive_path))
         }
+    }
+}
+
+/// Marks failures of the archive side (decoders) as bad data, so they are
+/// told apart from failures writing to disk (full disk, no permission).
+pub(crate) struct SourceErrors<R>(pub R);
+
+impl<R: Read> Read for SourceErrors<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).map_err(
+            |e| {
+                if crate::error::is_cancel(&e) || e.kind() == io::ErrorKind::InvalidData {
+                    e
+                } else {
+                    io::Error::new(io::ErrorKind::InvalidData, e.to_string())
+                }
+            },
+        )
     }
 }
 
@@ -294,32 +325,93 @@ pub(crate) fn map_read_error(e: io::Error, path: &str) -> Error {
 fn write_symlink(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Result<()> {
     let mut link = String::new();
     data.take(4096).read_to_string(&mut link).map_err(|e| map_read_error(e, &target.archive_path))?;
-    #[cfg(unix)]
-    {
-        // Only links that stay inside the destination; anything else could
-        // make a later entry write outside it.
-        let base = target.path.parent().unwrap_or(Path::new(""));
-        let ok = !link.starts_with('/') && crate::paths::safe_join(Path::new(""), &format!("{}/{}", rel_dir(base, &ctx.report.lock().dest), link)).is_ok();
-        if ok {
-            if target.replace {
-                let _ = fs::remove_file(&target.path);
-            }
-            std::os::unix::fs::symlink(&link, &target.path).map_err(|e| Error::at(&target.path, e))?;
-            ctx.report.lock().files += 1;
-            ctx.progress.file_done();
-            return Ok(());
-        }
-    }
-    let mut r = ctx.report.lock();
-    r.skipped += 1;
-    r.warnings.push(format!("{}: link to {link} was not created", target.archive_path));
+    ctx.links.lock().push((target.path.clone(), link, target.archive_path.clone()));
     Ok(())
 }
 
-#[cfg(unix)]
-fn rel_dir(dir: &Path, dest: &Path) -> String {
-    dir.strip_prefix(dest).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default()
+/// Creates the deferred links, each only if it resolves inside `dest` on the
+/// real file system (following the links already made, component by component).
+fn create_links(dest: &Path, ctx: &Ctx) {
+    let links = std::mem::take(&mut *ctx.links.lock());
+    for (path, link, name) in links {
+        let created = cfg!(unix) && link_stays_inside(dest, &path, &link) && make_link(&path, &link).is_ok();
+        let mut r = ctx.report.lock();
+        if created {
+            r.files += 1;
+            ctx.progress.file_done();
+        } else {
+            r.skipped += 1;
+            r.warnings.push(format!("{name}: link to {link} was not created"));
+        }
+    }
 }
+
+pub(crate) fn link_stays_inside(dest: &Path, path: &Path, link: &str) -> bool {
+    if link.is_empty() || link.starts_with('/') || link.starts_with('\\') || link.contains(':') {
+        return false;
+    }
+    let (Ok(root), Some(parent)) = (fs::canonicalize(dest), path.parent()) else { return false };
+    let Ok(mut cur) = fs::canonicalize(parent) else { return false };
+    for part in link.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if !cur.pop() {
+                    return false;
+                }
+            }
+            p => {
+                cur.push(p);
+                // Follow whatever is already there, so chains of links are judged by where they really go.
+                if let Ok(real) = fs::canonicalize(&cur) {
+                    cur = real;
+                }
+            }
+        }
+        if !cur.starts_with(&root) {
+            return false;
+        }
+    }
+    cur.starts_with(&root) && cur != root
+}
+
+#[cfg(unix)]
+fn make_link(path: &Path, link: &str) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok() {
+        fs::remove_file(path)?;
+    }
+    std::os::unix::fs::symlink(link, path)
+}
+
+#[cfg(not(unix))]
+fn make_link(_path: &Path, _link: &str) -> io::Result<()> {
+    Err(io::Error::other("links are not created on this system"))
+}
+
+/// Reads the Mark of the Web of a downloaded archive.
+#[cfg(windows)]
+pub(crate) fn zone_identifier(archive: &Path) -> Option<Vec<u8>> {
+    let mut s = archive.as_os_str().to_owned();
+    s.push(":Zone.Identifier");
+    fs::read(PathBuf::from(s)).ok().filter(|z| z.windows(6).any(|w| w.eq_ignore_ascii_case(b"ZoneId")))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn zone_identifier(_archive: &Path) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(windows)]
+pub(crate) fn mark_zone(file: &Path, zone: Option<&[u8]>) {
+    if let Some(z) = zone {
+        let mut s = file.as_os_str().to_owned();
+        s.push(":Zone.Identifier");
+        let _ = fs::write(PathBuf::from(s), z);
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn mark_zone(_file: &Path, _zone: Option<&[u8]>) {}
 
 fn clear_readonly(p: &Path) {
     if let Ok(meta) = fs::metadata(p) {
@@ -368,5 +460,5 @@ pub(crate) fn read_limited(r: &mut dyn Read, limit: u64) -> io::Result<Vec<u8>> 
 /// Drains a stream through `progress`, for integrity tests.
 pub(crate) fn drain(r: &mut dyn Read, progress: &Progress) -> io::Result<u64> {
     let mut sink = ProgressWriter::new(io::sink(), progress);
-    copy_big(r, &mut sink)
+    copy_big(&mut SourceErrors(r), &mut sink)
 }

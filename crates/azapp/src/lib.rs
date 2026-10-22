@@ -134,7 +134,7 @@ fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: Extract
 }
 
 #[tauri::command(rename_all = "camelCase")]
-fn smart_destination(state: State<'_, AppState>, id: u32, parent: String) -> CmdResult<String> {
+async fn smart_destination(state: State<'_, AppState>, id: u32, parent: String) -> CmdResult<String> {
     let o = get(&state, id)?;
     let g = o.lock();
     let a = g.archive.as_ref().ok_or(Error::Other("busy".into()))?;
@@ -407,7 +407,7 @@ fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
     if first {
         let app = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(350));
+            std::thread::sleep(Duration::from_millis(900));
             let state = app.state::<AppState>();
             if let Some(req) = state.pending.lock().take() {
                 let _ = app.emit("app://open", req);

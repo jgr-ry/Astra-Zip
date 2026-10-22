@@ -19,9 +19,14 @@ use crate::{
     progress::{Progress, ProgressReader},
 };
 
-/// Uncompressed bytes per solid block. Blocks are what runs in parallel;
-/// bigger blocks compress a little better.
-const SOLID_BLOCK: u64 = 256 << 20;
+/// Uncompressed bytes per solid block. Blocks are what runs in parallel, and
+/// each finished block waits in memory until its turn to be written, so this
+/// (times the blocks in flight) bounds memory use.
+const SOLID_BLOCK: u64 = 64 << 20;
+/// Files this big are streamed straight into the archive, never held in memory.
+const BIG_FILE: u64 = 48 << 20;
+/// Blocks compressed at once.
+const MAX_IN_FLIGHT: usize = 8;
 const SOLID_FILES: usize = 20_000;
 /// With a password every block pays a key derivation, so blocks stay large
 /// even when not solid.
@@ -46,7 +51,7 @@ fn entry_for(item: &CollectedItem) -> ArchiveEntry {
     e
 }
 
-fn methods(opts: &CreateOptions, threads_inside: u32, block_bytes: u64) -> Vec<EncoderConfiguration> {
+fn methods(opts: &CreateOptions, threads_inside: u32, block_bytes: u64, store: bool) -> Vec<EncoderConfiguration> {
     let mut m: Vec<EncoderConfiguration> = Vec::new();
     if let Some(pw) = opts.password.as_deref().filter(|p| !p.is_empty()) {
         let mut aes = AesEncoderOptions::new(Password::from(pw));
@@ -54,10 +59,11 @@ fn methods(opts: &CreateOptions, threads_inside: u32, block_bytes: u64) -> Vec<E
         aes.num_cycles_power = 19;
         m.push(aes.into());
     }
-    if opts.level == Level::Store {
+    if opts.level == Level::Store || store {
         m.push(EncoderMethod::COPY.into());
     } else if threads_inside > 1 {
-        let chunk = (block_bytes / threads_inside as u64).max(4 << 20);
+        // Each thread holds about one chunk: keep that bounded for huge files.
+        let chunk = (block_bytes / threads_inside as u64).clamp(4 << 20, 32 << 20);
         m.push(Lzma2Options::from_level_mt(opts.level.lzma(), threads_inside, chunk).into());
     } else {
         m.push(Lzma2Options::from_level(opts.level.lzma()).into());
@@ -71,7 +77,7 @@ pub fn write(file: File, collected: Collected, opts: &CreateOptions, threads: us
     w.set_encrypt_header(encrypted && opts.encrypt_names);
     if encrypted {
         // The header is encrypted with the writer's own method list.
-        w.set_content_methods(methods(opts, 1, 0));
+        w.set_content_methods(methods(opts, 1, 0, false));
     }
 
     // Folders (no data) first, then the files grouped into blocks.
@@ -79,6 +85,11 @@ pub fn write(file: File, collected: Collected, opts: &CreateOptions, threads: us
     for d in &dirs {
         w.push_archive_entry::<std::io::Empty>(entry_for(d), None)?;
     }
+    // Photos, videos and archives are stored, not squeezed again (smartStore);
+    // they go in blocks of their own so the rest still compresses well.
+    let stored = |i: &CollectedItem| opts.smart_store && crate::util::is_precompressed(&i.name);
+    let (big, small): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| f.size >= BIG_FILE);
+    let (small_store, small_pack): (Vec<_>, Vec<_>) = small.into_iter().partition(|f| stored(f));
     let cap = if opts.solid {
         SOLID_BLOCK
     } else if encrypted {
@@ -86,39 +97,42 @@ pub fn write(file: File, collected: Collected, opts: &CreateOptions, threads: us
     } else {
         0
     };
-    let mut blocks: Vec<Vec<CollectedItem>> = Vec::new();
-    let mut cur: Vec<CollectedItem> = Vec::new();
-    let mut cur_bytes = 0;
-    for f in files {
-        cur_bytes += f.size;
-        cur.push(f);
-        if cur_bytes >= cap || cur.len() >= SOLID_FILES || cap == 0 {
-            blocks.push(std::mem::take(&mut cur));
-            cur_bytes = 0;
+    let mut blocks: Vec<(bool, Vec<CollectedItem>)> = Vec::new();
+    for (store, group) in [(false, small_pack), (true, small_store)] {
+        let mut cur: Vec<CollectedItem> = Vec::new();
+        let mut cur_bytes = 0;
+        for f in group {
+            cur_bytes += f.size;
+            cur.push(f);
+            if cur_bytes >= cap || cur.len() >= SOLID_FILES || cap == 0 {
+                blocks.push((store, std::mem::take(&mut cur)));
+                cur_bytes = 0;
+            }
+        }
+        if !cur.is_empty() {
+            blocks.push((store, cur));
         }
     }
-    if !cur.is_empty() {
-        blocks.push(cur);
-    }
 
-    // Few big blocks: let LZMA2 use the threads inside each block.
-    // Many blocks: one thread per block, many blocks at once.
-    let inside = if blocks.len() >= threads { 1 } else { (threads / blocks.len().max(1)).max(1) as u32 };
-    let biggest = blocks.iter().map(|b| b.iter().map(|i| i.size).sum::<u64>()).max().unwrap_or(0);
-    // Without a password one method list serves every block. With one, each
-    // block gets its own random IV and salt.
-    let shared = Arc::new(methods(opts, inside, biggest));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| Error::Other(e.to_string()))?;
+    let in_flight = threads.clamp(1, MAX_IN_FLIGHT);
+    // Spare cores go inside each block's LZMA2 when there are few blocks.
+    let inside = (threads / blocks.len().clamp(1, in_flight)).max(1) as u32;
+    let shared = Arc::new(methods(opts, inside, SOLID_BLOCK, false));
+    let shared_store = Arc::new(methods(opts, 1, 0, true));
 
-    // Windows of blocks: compress a window in parallel, write it, next.
-    let window = threads.max(1) * 2;
-    for chunk in blocks.chunks(window) {
+    for chunk in blocks.chunks(in_flight) {
         progress.check()?;
         let prepared: Vec<Result<sevenz_rust2::PreparedBlock>> = pool.install(|| {
             chunk
                 .par_iter()
-                .map(|block| {
-                    let m = if encrypted { Arc::new(methods(opts, inside, biggest)) } else { Arc::clone(&shared) };
+                .map(|(store, block)| {
+                    // With a password each block gets its own random IV and salt.
+                    let m = match (encrypted, *store) {
+                        (true, s) => Arc::new(methods(opts, inside, SOLID_BLOCK, s)),
+                        (false, true) => Arc::clone(&shared_store),
+                        (false, false) => Arc::clone(&shared),
+                    };
                     let entries: Vec<ArchiveEntry> = block.iter().map(entry_for).collect();
                     let mut readers = Vec::with_capacity(block.len());
                     for item in block {
@@ -140,6 +154,20 @@ pub fn write(file: File, collected: Collected, opts: &CreateOptions, threads: us
         for p in prepared {
             w.push_prepared_block(p?)?;
         }
+    }
+
+    // Big files: streamed one by one, LZMA2 using every core inside.
+    for item in big {
+        progress.check()?;
+        progress.set_current(&item.name);
+        w.set_content_methods(methods(opts, threads as u32, item.size, stored(&item)));
+        let p = item.path.as_ref().expect("file");
+        let f = File::open(p).map_err(|e| Error::at(p, e))?;
+        w.push_archive_entry(entry_for(&item), Some(ProgressReader::new(BufReader::with_capacity(1 << 20, f), progress)))?;
+        progress.file_done();
+    }
+    if encrypted {
+        w.set_content_methods(methods(opts, 1, 0, false));
     }
     progress.check()?;
     w.finish().map_err(Error::from_io)?;

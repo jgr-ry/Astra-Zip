@@ -214,6 +214,7 @@ mod imp {
                         }
                         match header.extract_to(&t.path) {
                             Ok(next) => {
+                                super::super::mark_zone(&t.path, ctx.zone.as_deref());
                                 ctx.progress.add_bytes(t.size);
                                 ctx.progress.file_done();
                                 let mut r = ctx.report.lock();
@@ -279,6 +280,10 @@ mod imp {
             let mut i = 0;
             while let Some(header) = cursor.read_header().map_err(map)? {
                 if i == index {
+                    // UnRAR can only hand over a whole entry; refuse giants instead of filling memory.
+                    if header.entry().unpacked_size > limit.max(1 << 20) * 8 {
+                        return Err(Error::Unsupported("this file is too large to preview; extract it instead".into()));
+                    }
                     let (mut data, _) = header.read().map_err(map)?;
                     data.truncate(limit as usize);
                     return Ok(data);

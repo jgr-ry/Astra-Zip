@@ -501,3 +501,182 @@ fn checksums() {
     assert_eq!(r[0].sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert_eq!(r[0].blake3, "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
 }
+
+// ── Regressions from the independent review ─────────────────────────────
+
+#[test]
+fn delete_sources_only_deletes_what_was_archived() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    fs::create_dir_all(proj.join("node_modules")).unwrap();
+    fs::write(proj.join("keep.txt"), "a").unwrap();
+    fs::write(proj.join("node_modules/dep.js"), "b").unwrap();
+    // the archive goes inside the folder being compressed
+    let out = proj.join("proj.zip");
+    let opts =
+        CreateOptions { output: out.clone(), format: Format::Zip, sources: vec![proj.clone()], exclude: vec!["node_modules".into()], delete_sources: true, ..Default::default() };
+    create(&opts, &Progress::new()).unwrap();
+    assert!(out.exists(), "the archive itself survives");
+    assert!(proj.join("node_modules/dep.js").exists(), "excluded files are not deleted");
+    assert!(!proj.join("keep.txt").exists());
+}
+
+#[test]
+fn compressing_onto_itself_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("report.zip");
+    fs::write(&f, vec![7u8; 100_000]).unwrap();
+    let r = create(&CreateOptions { output: f.clone(), format: Format::Zip, sources: vec![f.clone()], overwrite: true, ..Default::default() }, &Progress::new());
+    assert!(r.is_err());
+    assert_eq!(fs::read(&f).unwrap().len(), 100_000);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_chains_cannot_escape() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path().join("evil.tar");
+    {
+        let mut b = tar::Builder::new(fs::File::create(&t).unwrap());
+        for (name, target) in [("a/l", ".."), ("x", "a/l/.."), ("y", "x/..")] {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            h.set_mode(0o777);
+            b.append_link(&mut h, name, target).unwrap();
+        }
+        let mut h = tar::Header::new_gnu();
+        h.set_size(5);
+        h.set_mode(0o644);
+        b.append_data(&mut h, "y/PWNED.txt", &b"pwned"[..]).unwrap();
+        b.finish().unwrap();
+    }
+    let dest = tmp.path().join("out/dest");
+    let mut a = Archive::open(&t, None).unwrap();
+    let _ = a.extract(&ExtractOptions { dest: dest.clone(), ..Default::default() }, None, &Progress::new());
+    assert!(!tmp.path().join("out/PWNED.txt").exists());
+    assert!(!tmp.path().join("PWNED.txt").exists());
+    // a link that stays inside is still created
+    let ok = tmp.path().join("ok.tar");
+    {
+        let mut b = tar::Builder::new(fs::File::create(&ok).unwrap());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(2);
+        h.set_mode(0o644);
+        b.append_data(&mut h, "lib/real.so", &b"so"[..]).unwrap();
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        b.append_link(&mut h, "lib/link.so", "real.so").unwrap();
+        b.finish().unwrap();
+    }
+    let d2 = tmp.path().join("ok");
+    Archive::open(&ok, None).unwrap().extract(&ExtractOptions { dest: d2.clone(), ..Default::default() }, None, &Progress::new()).unwrap();
+    assert_eq!(fs::read_link(d2.join("lib/link.so")).unwrap(), Path::new("real.so"));
+}
+
+fn damaged_7z(tmp: &Path, solid: bool) -> PathBuf {
+    let src = tmp.join("cinco");
+    fs::create_dir_all(&src).unwrap();
+    for i in 0..5 {
+        fs::write(src.join(format!("f{i}.txt")), format!("contenido {i} ").repeat(20_000)).unwrap();
+    }
+    let s = tmp.join(format!("d{solid}.7z"));
+    create(&CreateOptions { output: s.clone(), format: Format::SevenZ, sources: vec![src], solid, level: Level::Fastest, ..Default::default() }, &Progress::new()).unwrap();
+    let mut b = fs::read(&s).unwrap();
+    b[40] ^= 0xFF; // inside the first packed stream
+    fs::write(&s, &b).unwrap();
+    s
+}
+
+#[test]
+fn damaged_7z_edit_is_refused_and_other_blocks_survive() {
+    let tmp = tempfile::tempdir().unwrap();
+    for solid in [true, false] {
+        let s = damaged_7z(tmp.path(), solid);
+        let before = fs::read(&s).unwrap();
+        let r = edit(&s, &[EditOp::NewFolder { path: "nueva".into() }], &EditOptions { level: Level::Fastest, ..Default::default() }, &Progress::new());
+        assert!(r.is_err(), "solid={solid}: the edit must not drop files");
+        assert_eq!(fs::read(&s).unwrap(), before, "original untouched");
+        if !solid {
+            let mut a = Archive::open(&s, None).unwrap();
+            let rep = a.extract(&ExtractOptions { dest: tmp.path().join("x"), ..Default::default() }, None, &Progress::new()).unwrap();
+            assert_eq!(rep.files, 4, "the undamaged blocks are still extracted");
+            assert_eq!(rep.warnings.len(), 1);
+            let t = a.test(&Progress::new()).unwrap();
+            assert_eq!(t.failed.len(), 1);
+            assert!(t.failed[0].path.ends_with(".txt"), "{:?}", t.failed);
+        }
+    }
+}
+
+#[test]
+fn sevenz_edit_keeps_hidden_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("s");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.txt"), "a").unwrap();
+    let s = tmp.path().join("h.7z");
+    create(
+        &CreateOptions { output: s.clone(), format: Format::SevenZ, sources: vec![src], password: Some("pw".into()), encrypt_names: true, ..Default::default() },
+        &Progress::new(),
+    )
+    .unwrap();
+    edit(&s, &[EditOp::NewFolder { path: "s/b".into() }], &EditOptions { password: Some("pw".into()), ..Default::default() }, &Progress::new()).unwrap();
+    assert!(matches!(Archive::open(&s, None), Err(Error::PasswordRequired)));
+}
+
+#[test]
+fn stale_volumes_are_never_mixed_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("bk");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("big.bin"), azcore::tools::bench_data(600_000)).unwrap();
+    let out = tmp.path().join("bk.zip");
+    let opts = |size, overwrite| CreateOptions {
+        output: out.clone(),
+        format: Format::Zip,
+        sources: vec![src.clone()],
+        level: Level::Store,
+        volume_size: Some(size),
+        overwrite,
+        ..Default::default()
+    };
+    let first = create(&opts(100_000, false), &Progress::new()).unwrap();
+    assert!(first.volumes.len() >= 6);
+    // Without overwrite a new name is chosen; the old set is untouched.
+    let second = create(&opts(300_000, false), &Progress::new()).unwrap();
+    assert_ne!(second.output, first.output);
+    assert!(Archive::open(&first.output, None).is_ok());
+    // With overwrite, the old (longer) set is fully replaced.
+    let third = create(&opts(300_000, true), &Progress::new()).unwrap();
+    assert_eq!(third.output, first.output);
+    assert!(!azcore::volumes::piece(&out, third.volumes.len() as u32 + 1).exists());
+    let mut a = Archive::open(&third.output, None).unwrap();
+    assert!(a.test(&Progress::new()).unwrap().failed.is_empty());
+}
+
+#[test]
+fn fake_end_record_in_comment_is_ignored_by_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let z = tmp.path().join("c.zip");
+    {
+        let mut w = zip::ZipWriter::new(fs::File::create(&z).unwrap());
+        let o: zip::write::SimpleFileOptions = Default::default();
+        for n in ["uno.txt", "dos.txt"] {
+            w.start_file(n, o).unwrap();
+            w.write_all(b"hola").unwrap();
+        }
+        let mut fake = b"PK\x05\x06".to_vec();
+        fake.extend_from_slice(&[0u8; 18]);
+        w.set_raw_comment(fake.into()).unwrap();
+        w.finish().unwrap();
+    }
+    edit(&z, &[EditOp::NewFolder { path: "nueva".into() }], &EditOptions::default(), &Progress::new()).unwrap();
+    // Readers (Info-ZIP included) are fooled by such a comment; the edit must
+    // still keep every entry, which our own directory reader confirms.
+    let (entries, _) = azcore::zipw::raw::read_central(&azcore::source::Source::open(&z).unwrap()).unwrap();
+    let names: Vec<String> = entries.iter().map(|e| e.name_lossy().trim_end_matches('/').to_string()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert!(names.contains(&"uno.txt") && names.contains(&"dos.txt") && names.contains(&"nueva"), "{names:?}");
+}

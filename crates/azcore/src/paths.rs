@@ -4,8 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-const WINDOWS_RESERVED: [&str; 22] =
-    ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
+const WINDOWS_RESERVED: [&str; 30] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³", "CONIN$", "CONOUT$",
+];
 
 /// Makes one path component safe on every OS, or None when it must be dropped.
 pub fn sanitize_component(c: &str) -> Option<String> {
@@ -27,7 +29,8 @@ pub fn sanitize_component(c: &str) -> Option<String> {
     if s.is_empty() {
         return Some("_".into());
     }
-    let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
+    // "CON.txt" and "CON .txt" are both the console device on Windows.
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_uppercase();
     if WINDOWS_RESERVED.contains(&stem.as_str()) {
         s.insert(0, '_');
     }
@@ -155,6 +158,8 @@ mod tests {
     #[test]
     fn makes_windows_names_legal() {
         assert_eq!(sanitize_component("con.txt").unwrap(), "_con.txt");
+        assert_eq!(sanitize_component("CON .txt").unwrap(), "_CON .txt");
+        assert_eq!(sanitize_component("conin$").unwrap(), "_conin$");
         assert_eq!(sanitize_component("a:b?.txt").unwrap(), "a_b_.txt");
         assert_eq!(sanitize_component("name. ").unwrap(), "name");
     }

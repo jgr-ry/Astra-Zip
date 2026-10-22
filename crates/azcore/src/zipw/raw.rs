@@ -55,42 +55,34 @@ pub fn read_central(src: &Source) -> Result<(Vec<CdEntry>, Vec<u8>)> {
     let tail_len = len.min(65_557) as usize;
     let mut tail = vec![0u8; tail_len];
     read_exact_at(src, len - tail_len as u64, &mut tail)?;
-    let eocd_rel = (0..tail_len.saturating_sub(21))
-        .rev()
-        .find(|&i| u32_at(&tail, i) == SIG_EOCD && i + 22 + u16_at(&tail, i + 20) as usize <= tail_len)
-        .ok_or_else(|| Error::Corrupt("no end of central directory".into()))?;
-    let eocd_pos = len - tail_len as u64 + eocd_rel as u64;
-    let e = &tail[eocd_rel..];
-    let mut count = u16_at(e, 10) as u64;
-    let mut cd_size = u32_at(e, 12) as u64;
-    let mut cd_offset = u32_at(e, 16) as u64;
-    let comment = e[22..22 + u16_at(e, 20) as usize].to_vec();
-    let mut cd_end = eocd_pos;
-
-    // ZIP64 locator right before the EOCD.
-    if eocd_pos >= 20 {
-        let mut loc = [0u8; 20];
-        read_exact_at(src, eocd_pos - 20, &mut loc)?;
-        if u32_at(&loc, 0) == SIG_LOCATOR64 {
-            let declared = u64_at(&loc, 8);
-            // With a prefix (self-extractor) the declared offset is off; the
-            // record sits 56 bytes before the locator in a plain writer.
-            let candidates = [declared, (eocd_pos - 20).saturating_sub(56)];
-            for pos in candidates {
-                let mut z = [0u8; 56];
-                if pos + 56 <= len && read_exact_at(src, pos, &mut z).is_ok() && u32_at(&z, 0) == SIG_EOCD64 {
-                    count = u64_at(&z, 32);
-                    cd_size = u64_at(&z, 40);
-                    cd_offset = u64_at(&z, 48);
-                    cd_end = pos;
-                    break;
-                }
+    // The last record whose numbers add up wins: a "PK\x05\x06" inside the
+    // archive comment must not be mistaken for the real end record.
+    // Prefer the earliest record whose comment ends exactly at the end of the
+    // file and whose directory checks out; then any record that checks out.
+    let mut found = None;
+    'search: for exact in [true, false] {
+        let order: Vec<usize> = if exact { (0..tail_len.saturating_sub(21)).collect() } else { (0..tail_len.saturating_sub(21)).rev().collect() };
+        for i in order {
+            if u32_at(&tail, i) != SIG_EOCD {
+                continue;
+            }
+            let end = i + 22 + u16_at(&tail, i + 20) as usize;
+            if end > tail_len || (exact && end != tail_len) {
+                continue;
+            }
+            if let Some(layout) = eocd_layout(src, &tail, i, len, tail_len)? {
+                found = Some((i, layout));
+                break 'search;
             }
         }
     }
-    // Where the directory really starts, given where it ends.
-    let actual_start = cd_end.checked_sub(cd_size).ok_or_else(|| Error::Corrupt("central directory size".into()))?;
+    let (eocd_rel, (count, cd_size, cd_offset, actual_start)) = found.ok_or_else(|| Error::Corrupt("no end of central directory".into()))?;
+    let e = &tail[eocd_rel..];
+    let comment = e[22..22 + u16_at(e, 20) as usize].to_vec();
     let shift = actual_start as i128 - cd_offset as i128;
+    if cd_size > len {
+        return Err(Error::Corrupt("central directory size".into()));
+    }
     let mut cd = vec![0u8; cd_size as usize];
     read_exact_at(src, actual_start, &mut cd)?;
 
@@ -156,6 +148,50 @@ pub fn read_central(src: &Source) -> Result<(Vec<CdEntry>, Vec<u8>)> {
         i = end;
     }
     Ok((out, comment))
+}
+
+/// Reads the EOCD at `tail[i]` (and its ZIP64 record) and checks that the
+/// central directory it describes really starts with an entry:
+/// (count, cd size, declared cd offset, actual cd start).
+fn eocd_layout(src: &Source, tail: &[u8], i: usize, len: u64, tail_len: usize) -> Result<Option<(u64, u64, u64, u64)>> {
+    let eocd_pos = len - tail_len as u64 + i as u64;
+    let e = &tail[i..];
+    let mut count = u16_at(e, 10) as u64;
+    let mut cd_size = u32_at(e, 12) as u64;
+    let mut cd_offset = u32_at(e, 16) as u64;
+    let mut cd_end = eocd_pos;
+    if eocd_pos >= 20 {
+        let mut loc = [0u8; 20];
+        read_exact_at(src, eocd_pos - 20, &mut loc)?;
+        if u32_at(&loc, 0) == SIG_LOCATOR64 {
+            let declared = u64_at(&loc, 8);
+            // With a prefix (self-extractor) the declared offset is off; the
+            // record sits 56 bytes before the locator in a plain writer.
+            for pos in [declared, (eocd_pos - 20).saturating_sub(56)] {
+                let mut z = [0u8; 56];
+                if pos + 56 <= len && read_exact_at(src, pos, &mut z).is_ok() && u32_at(&z, 0) == SIG_EOCD64 {
+                    count = u64_at(&z, 32);
+                    cd_size = u64_at(&z, 40);
+                    cd_offset = u64_at(&z, 48);
+                    cd_end = pos;
+                    break;
+                }
+            }
+        }
+    }
+    let Some(start) = cd_end.checked_sub(cd_size) else { return Ok(None) };
+    if count == 0 {
+        return Ok(Some((0, cd_size, cd_offset, start)));
+    }
+    // Each entry is at least 46 bytes.
+    if cd_size < count.saturating_mul(46) {
+        return Ok(None);
+    }
+    let mut sig = [0u8; 4];
+    if read_exact_at(src, start, &mut sig).is_err() || u32::from_le_bytes(sig) != SIG_CENTRAL {
+        return Ok(None);
+    }
+    Ok(Some((count, cd_size, cd_offset, start)))
 }
 
 /// Offset of the entry's data and its local extra field (ZIP64 removed).
