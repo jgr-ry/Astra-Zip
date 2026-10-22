@@ -1,0 +1,142 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Astra Zip",
+  "mainBinaryName": "astra-zip",
+  "identifier": "io.github.jgr-ry.astrazip",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Astra Zip",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 720,
+        "minHeight": 480,
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "shadow": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "category": "Utility",
+    "publisher": "JoseGR",
+    "copyright": "© 2026 JoseGR. Todos los derechos reservados.",
+    "shortDescription": "Comprime y extrae ZIP, 7Z, RAR, TAR y más, muy rápido.",
+    "longDescription": "Astra Zip abre ZIP, 7Z, RAR, TAR, GZ, XZ, BZ2 y ZST, crea ZIP, 7Z y TAR con todos los núcleos del procesador, cifra con AES-256, repara ZIP dañados y convierte entre formatos.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "zip"
+        ],
+        "name": "Archivo ZIP",
+        "description": "Archivo ZIP",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "7z"
+        ],
+        "name": "Archivo 7-Zip",
+        "description": "Archivo 7-Zip",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "rar"
+        ],
+        "name": "Archivo RAR",
+        "description": "Archivo RAR",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "tar"
+        ],
+        "name": "Archivo TAR",
+        "description": "Archivo TAR",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "gz",
+          "tgz"
+        ],
+        "name": "Archivo GZip",
+        "description": "Archivo GZip",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "xz",
+          "txz"
+        ],
+        "name": "Archivo XZ",
+        "description": "Archivo XZ",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "bz2",
+          "tbz2"
+        ],
+        "name": "Archivo BZip2",
+        "description": "Archivo BZip2",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "zst",
+          "tzst"
+        ],
+        "name": "Archivo Zstandard",
+        "description": "Archivo Zstandard",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "001"
+        ],
+        "name": "Volumen de archivo dividido",
+        "description": "Volumen de archivo dividido",
+        "role": "Editor"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Spanish",
+          "English"
+        ],
+        "displayLanguageSelector": true,
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  }
+}

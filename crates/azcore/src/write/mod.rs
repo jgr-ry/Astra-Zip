@@ -1,0 +1,234 @@
+//! Creating archives.
+
+mod collect;
+mod sevenz;
+mod stream;
+
+use std::{
+    fs,
+    io::BufWriter,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+pub use collect::{collect, Collected};
+
+use crate::{
+    error::{Error, Result},
+    format::Format,
+    progress::Progress,
+    zipw::build::{write_zip, ZipMethod, ZipOptions},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    Store,
+    Fastest,
+    Fast,
+    #[default]
+    Normal,
+    Maximum,
+    Ultra,
+}
+
+impl Level {
+    pub fn deflate(self) -> i32 {
+        match self {
+            Level::Store => 0,
+            Level::Fastest => 1,
+            Level::Fast => 3,
+            Level::Normal => 6,
+            Level::Maximum => 8,
+            Level::Ultra => 9,
+        }
+    }
+    pub fn zstd(self) -> i32 {
+        match self {
+            Level::Store => 1,
+            Level::Fastest => 1,
+            Level::Fast => 3,
+            Level::Normal => 6,
+            Level::Maximum => 12,
+            Level::Ultra => 19,
+        }
+    }
+    pub fn lzma(self) -> u32 {
+        match self {
+            Level::Store => 0,
+            Level::Fastest => 1,
+            Level::Fast => 3,
+            Level::Normal => 5,
+            Level::Maximum => 7,
+            Level::Ultra => 9,
+        }
+    }
+    pub fn bzip2(self) -> u32 {
+        match self {
+            Level::Store | Level::Fastest => 1,
+            Level::Fast => 3,
+            Level::Normal => 6,
+            Level::Maximum | Level::Ultra => 9,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CreateOptions {
+    pub output: PathBuf,
+    pub format: Format,
+    /// Files and folders to add; each lands in the archive under its own name.
+    pub sources: Vec<PathBuf>,
+    pub level: Level,
+    pub zip_method: ZipMethod,
+    pub password: Option<String>,
+    /// 7z: also hide the file names (the archive can't be listed without the password).
+    pub encrypt_names: bool,
+    /// 7z: one compressed stream for many files (smaller, slower to pick single files).
+    pub solid: bool,
+    pub threads: usize,
+    /// Split the result into pieces of this many bytes (.001, .002…).
+    pub volume_size: Option<u64>,
+    pub comment: String,
+    /// Glob patterns to leave out (e.g. "*.tmp", "node_modules").
+    pub exclude: Vec<String>,
+    /// Store files that are already compressed (photos, videos, archives).
+    pub smart_store: bool,
+    /// Delete the sources after the archive was written and verified.
+    pub delete_sources: bool,
+    /// Put everything inside this folder in the archive.
+    pub root_folder: Option<String>,
+    /// Replace `output` if it exists (otherwise a free name is chosen).
+    pub overwrite: bool,
+}
+
+impl Default for CreateOptions {
+    fn default() -> Self {
+        Self {
+            output: PathBuf::new(),
+            format: Format::Zip,
+            sources: Vec::new(),
+            level: Level::Normal,
+            zip_method: ZipMethod::Deflate,
+            password: None,
+            encrypt_names: false,
+            solid: true,
+            threads: 0,
+            volume_size: None,
+            comment: String::new(),
+            exclude: Vec::new(),
+            smart_store: true,
+            delete_sources: false,
+            root_folder: None,
+            overwrite: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateReport {
+    /// The archive (or its first volume).
+    pub output: PathBuf,
+    pub volumes: Vec<PathBuf>,
+    pub files: u64,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub elapsed_ms: u64,
+}
+
+/// A good default name next to the first source: "Photos.zip", "Archive.7z".
+pub fn suggested_output(sources: &[PathBuf], format: Format) -> PathBuf {
+    let first = sources.first().cloned().unwrap_or_else(|| PathBuf::from("Archive"));
+    let dir = first.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = if sources.len() == 1 {
+        let name = first.file_name().and_then(|s| s.to_str()).unwrap_or("Archive").to_string();
+        if first.is_dir() {
+            name
+        } else {
+            crate::paths::split_ext(&name).0.to_string()
+        }
+    } else {
+        dir.file_name().and_then(|s| s.to_str()).unwrap_or("Archive").to_string()
+    };
+    crate::paths::unique_path(&dir.join(format!("{stem}.{}", format.extension())))
+}
+
+/// Creates an archive. Writes to a temporary file next to the output and
+/// renames it at the end, so a cancelled or failed run leaves nothing behind.
+pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport> {
+    crate::util::init();
+    if !opts.format.can_write() {
+        return Err(Error::Unsupported(format!("creating {} archives", opts.format.label())));
+    }
+    if opts.password.is_some() && !opts.format.supports_password() {
+        return Err(Error::Unsupported(format!("passwords in {} archives (use ZIP or 7Z)", opts.format.label())));
+    }
+    if opts.sources.is_empty() {
+        return Err(Error::Other("nothing to compress".into()));
+    }
+    let output = if opts.overwrite || !opts.output.exists() { opts.output.clone() } else { crate::paths::unique_path(&opts.output) };
+    let dir = output.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    fs::create_dir_all(&dir).map_err(|e| Error::at(&dir, e))?;
+
+    progress.set_phase("scan");
+    let collected = collect(&opts.sources, &opts.exclude, opts.root_folder.as_deref(), std::slice::from_ref(&output), progress)?;
+    if opts.format.is_single_stream() && (collected.files != 1 || collected.items.len() != 1) {
+        return Err(Error::Unsupported(format!("{} holds exactly one file; use TAR.{} for folders or several files", opts.format.label(), opts.format.label())));
+    }
+    progress.set_totals(collected.bytes, collected.files);
+    progress.set_phase("compress");
+
+    let tmp = tempfile::Builder::new().prefix(".astrazip-").suffix(".part").tempfile_in(&dir).map_err(|e| Error::at(&dir, e))?;
+    let file = tmp.reopen().map_err(|e| Error::at(tmp.path(), e))?;
+    let files = collected.files;
+    let input_bytes = collected.bytes;
+    let threads = crate::read::threads(opts.threads);
+
+    match opts.format {
+        Format::Zip => {
+            let zo = ZipOptions {
+                method: if opts.level == Level::Store { ZipMethod::Store } else { opts.zip_method },
+                level: if opts.zip_method == ZipMethod::Zstd { opts.level.zstd() } else { opts.level.deflate() },
+                password: opts.password.clone().filter(|p| !p.is_empty()),
+                threads,
+                smart_store: opts.smart_store,
+                comment: opts.comment.clone(),
+            };
+            write_zip(BufWriter::with_capacity(1 << 20, file), collected.into_zip_items(), &zo, progress)?;
+        }
+        Format::SevenZ => sevenz::write(file, collected, opts, threads, progress)?,
+        f if f.is_tar() => stream::write_tar(file, collected, f, opts.level, threads, progress)?,
+        f if f.is_single_stream() => stream::write_single(file, collected, f, opts.level, threads, progress)?,
+        _ => unreachable!(),
+    }
+    progress.check()?;
+    if opts.overwrite && output.exists() {
+        let _ = fs::remove_file(&output);
+    }
+    tmp.persist(&output).map_err(|e| Error::at(&output, e.error))?;
+
+    let mut volumes = vec![output.clone()];
+    if let Some(size) = opts.volume_size.filter(|s| *s > 0) {
+        progress.set_phase("split");
+        volumes = crate::volumes::split(&output, size, progress)?;
+    }
+    let output_bytes = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
+
+    if opts.delete_sources {
+        progress.set_phase("verify");
+        let mut a = crate::read::Archive::open(&volumes[0], opts.password.as_deref())?;
+        let report = a.test(&Progress::new())?;
+        if !report.failed.is_empty() {
+            return Err(Error::Corrupt("the new archive did not verify; sources were kept".into()));
+        }
+        for s in &opts.sources {
+            let r = if s.is_dir() { fs::remove_dir_all(s) } else { fs::remove_file(s) };
+            r.map_err(|e| Error::at(s, e))?;
+        }
+    }
+    let first = volumes[0].clone();
+    Ok(CreateReport { output: first, volumes, files, input_bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms })
+}

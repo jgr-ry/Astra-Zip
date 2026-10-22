@@ -1,0 +1,170 @@
+# Astra Zip — UI ⇄ engine contract
+
+The UI (Svelte, `ui/`) talks to the Rust side (`crates/azapp`) only through
+Tauri `invoke` commands and events listed here. All names are camelCase on the
+JS side. Errors are rejected promises carrying `AzError`.
+
+```ts
+type AzError = { kind: ErrorKind; message: string };
+type ErrorKind =
+  | "io" | "passwordRequired" | "wrongPassword" | "corrupt" | "unsupported"
+  | "notAnArchive" | "cancelled" | "unsafePath" | "other";
+
+type Format = "zip" | "sevenZ" | "rar" | "tar" | "tarGz" | "tarXz" | "tarBz2" | "tarZst" | "gz" | "xz" | "bz2" | "zst";
+type Level = "store" | "fastest" | "fast" | "normal" | "maximum" | "ultra";
+type ZipMethod = "store" | "deflate" | "zstd";
+type Overwrite = "ask" | "replace" | "skip" | "rename" | "newer";
+
+interface Entry {
+  index: number;          // stable id inside the open archive
+  path: string;           // "folder/sub/file.txt" — no leading/trailing "/"
+  isDir: boolean;
+  size: number;
+  packed: number | null;
+  modified: number | null; // unix seconds
+  crc32: number | null;
+  method: string | null;   // "Deflate", "LZMA2", "Store"…
+  encrypted: boolean;
+  isSymlink: boolean;
+}
+// NOTE: many archives have no explicit entries for folders. The UI builds the
+// folder tree from paths and synthesises missing folders.
+
+interface ArchiveInfo {
+  format: Format; path: string; archiveSize: number;
+  files: number; dirs: number; unpacked: number; packed: number;
+  encrypted: boolean; encryptedNames: boolean; solid: boolean;
+  volumes: number; comment: string | null; methods: string[];
+}
+
+interface OpenedArchive { id: number; info: ArchiveInfo; entries: Entry[]; canEdit: boolean }
+
+interface ProgressSnapshot {
+  bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number;
+  current: string; phase: string; elapsedMs: number; speed: number; // bytes/s
+}
+
+interface ExtractOptions {
+  dest: string;
+  selection: string[];    // archive paths (files or folders); [] = everything
+  base: string | null;    // folder being viewed; paths become relative to it
+  flatten: boolean;
+  overwrite: Overwrite;
+  keepBroken: boolean;
+  threads: number;        // 0 = auto
+}
+
+interface CreateOptions {
+  output: string; format: Format; sources: string[];
+  level: Level; zipMethod: ZipMethod;
+  password: string | null; encryptNames: boolean; solid: boolean;
+  threads: number; volumeSize: number | null; comment: string;
+  exclude: string[]; smartStore: boolean; deleteSources: boolean;
+  rootFolder: string | null; overwrite: boolean;
+}
+
+type EditOp =
+  | { op: "add"; sources: string[]; into: string }      // into = archive folder ("" = root)
+  | { op: "delete"; paths: string[] }
+  | { op: "rename"; from: string; to: string }          // full archive paths
+  | { op: "newFolder"; path: string }
+  | { op: "comment"; text: string };
+
+interface Conflict {
+  path: string; archivePath: string;
+  existingSize: number; existingModified: number | null;
+  newSize: number; newModified: number | null;
+}
+type ConflictChoice = "replace" | "skip" | "rename" | "cancel";
+
+interface Preview {
+  kind: "text" | "image" | "binary";
+  mime: string;
+  text: string | null;      // kind = text
+  dataUrl: string | null;   // kind = image
+  hex: string | null;       // kind = binary: first 512 bytes as hex dump
+  size: number;
+  truncated: boolean;
+}
+
+interface Settings {
+  theme: "system" | "light" | "dark";
+  language: "system" | "es" | "en";
+  accent: "blue" | "purple" | "pink" | "red" | "orange" | "yellow" | "green" | "graphite";
+  defaultFormat: Format; defaultLevel: Level; defaultZipMethod: ZipMethod;
+  threads: number; smartStore: boolean;
+  afterExtract: "nothing" | "openFolder";
+  overwrite: Overwrite;
+  confirmDelete: boolean;
+  showHidden: boolean;
+}
+
+interface StartupRequest {
+  action: "none" | "open" | "extractHere" | "extractSmart" | "extractTo" | "compress" | "compressTo";
+  paths: string[];
+  standalone: boolean; // launched just for this job from Explorer: the window may close itself when done
+}
+```
+
+## Commands
+
+| Command | Args | Returns |
+|---|---|---|
+| `openArchive` | `{ path, password? }` | `OpenedArchive` |
+| `closeArchive` | `{ id }` | — |
+| `setPassword` | `{ id, password }` | `OpenedArchive` (refreshed) |
+| `reloadArchive` | `{ id }` | `OpenedArchive` |
+| `extract` | `{ id, options: ExtractOptions }` | `jobId: number` |
+| `smartDestination` | `{ id, parent }` | `string` |
+| `testArchive` | `{ id }` | `jobId` |
+| `createArchive` | `{ options: CreateOptions }` | `jobId` |
+| `suggestOutput` | `{ sources, format }` | `string` |
+| `editArchive` | `{ id, ops: EditOp[], password? }` | `jobId` (result: `OpenedArchive`) |
+| `convertArchive` | `{ id, options: CreateOptions }` | `jobId` (`options.sources` ignored) |
+| `repairArchive` | `{ path, output?, keepDamaged }` | `jobId` |
+| `previewEntry` | `{ id, index }` | `Preview` |
+| `openEntry` | `{ id, index }` | — (extracts to temp and opens with the default app) |
+| `hashFiles` | `{ paths }` | `jobId` (result: `HashResult[]`) |
+| `benchmark` | `{ seconds? }` | `jobId` (result: `BenchResult`) |
+| `splitFile` | `{ path, size }` | `jobId` |
+| `joinFiles` | `{ path }` | `jobId` |
+| `cancelJob` | `{ jobId }` | — |
+| `answerConflict` | `{ jobId, choice, applyToAll }` | — |
+| `getSettings` / `setSettings` | `{ settings }` | `Settings` |
+| `startupRequest` | — | `StartupRequest` (consumed once) |
+| `recentArchives` | — | `{ path, openedAt, size, format }[]` |
+| `clearRecent` | — | — |
+| `revealPath` | `{ path }` | — (shows it in Explorer/Finder) |
+| `openPath` | `{ path }` | — |
+| `shellIntegration` | — | `{ supported, contextMenu, associations: Format[] }` |
+| `setShellIntegration` | `{ contextMenu, associations }` | same |
+| `systemInfo` | — | `{ os: "windows"|"macos"|"linux", threads, version, mica: boolean, home, desktop, downloads, documents }` (folders are absolute paths or null) |
+| `pathInfo` | `{ paths }` | `{ path, name, isDir, size, isArchive }[]` |
+
+```ts
+interface HashResult { path: string; size: number; crc32: string; sha256: string; blake3: string; error: string | null }
+interface BenchResult { threads: number; rows: { codec: string; level: string; compressMBs: number; decompressMBs: number; ratio: number }[] }
+```
+
+## Events
+
+| Event | Payload |
+|---|---|
+| `job://progress` | `{ jobId, progress: ProgressSnapshot }` (≈10/s) |
+| `job://done` | `{ jobId, result: any }` (ExtractReport, CreateReport, TestReport, RepairReport, …) |
+| `job://error` | `{ jobId, error: AzError }` |
+| `job://conflict` | `{ jobId, conflict: Conflict }` → answer with `answerConflict` |
+| `app://open` | `StartupRequest` (a second launch, e.g. double-click while open) |
+| `app://drop` | `{ paths: string[] }` (files dropped on the window) |
+| `app://drag-enter` | `{ paths: string[] }` (files dragged over the window) |
+| `app://drag-leave` | `{}` |
+
+The window theme (and so the Mica tint) follows the app theme: call
+`getCurrentWindow().setTheme("light" | "dark" | null)` when it changes.
+
+```ts
+interface ExtractReport { files: number; dirs: number; bytes: number; skipped: number; warnings: string[]; dest: string }
+interface TestReport { ok: number; bytes: number; failed: { path: string; error: string }[] }
+interface CreateReport { output: string; volumes: string[]; files: number; inputBytes: number; outputBytes: number; elapsedMs: number }
+interface RepairReport { recovered: number; damaged: string[]; usedCentralDirectory: boolean; output: string }
+```

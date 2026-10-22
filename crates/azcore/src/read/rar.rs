@@ -1,0 +1,292 @@
+//! RAR (v4 and v5) through RARLAB's own UnRAR code: extraction only, which is
+//! exactly what its licence allows. Volumes (.part1.rar, .r00…) are followed
+//! by UnRAR itself.
+
+use std::path::Path;
+
+use super::Reader;
+#[allow(unused_imports)]
+use crate::error::{Error, Result};
+
+#[cfg(not(feature = "rar"))]
+pub fn open(_path: &Path, _password: Option<String>) -> Result<Box<dyn Reader>> {
+    Err(Error::Unsupported("RAR support was not built in".into()))
+}
+
+#[cfg(feature = "rar")]
+pub fn open(path: &Path, password: Option<String>) -> Result<Box<dyn Reader>> {
+    Ok(Box::new(imp::RarReader::open(path, password)?))
+}
+
+#[cfg(feature = "rar")]
+mod imp {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+
+    use unrar::{
+        error::{Code, UnrarError},
+        Archive as UnrarArchive,
+    };
+
+    use super::super::{Ctx, Plan, Reader, TestFailure, TestReport};
+    use crate::{
+        entry::{normalize_path, ArchiveInfo, Entry},
+        error::{Error, Result},
+        format::Format,
+        progress::Progress,
+    };
+
+    pub struct RarReader {
+        path: PathBuf,
+        entries: Vec<Entry>,
+        password: Option<String>,
+        solid: bool,
+        encrypted_names: bool,
+        comment: Option<String>,
+        volumes: u32,
+        archive_size: u64,
+    }
+
+    fn map(e: UnrarError) -> Error {
+        match e.code {
+            Code::MissingPassword => Error::PasswordRequired,
+            Code::BadPassword => Error::WrongPassword,
+            Code::BadData => Error::Corrupt("CRC error".into()),
+            Code::BadArchive | Code::UnknownFormat => Error::Corrupt(e.to_string()),
+            Code::EOpen => Error::Other(format!("could not open a volume of this archive ({e})")),
+            _ => Error::Other(e.to_string()),
+        }
+    }
+
+    fn archive<'a>(path: &'a Path, password: &'a Option<String>) -> UnrarArchive<'a> {
+        match password {
+            Some(pw) => UnrarArchive::with_password(path, pw.as_bytes()),
+            None => UnrarArchive::new(path),
+        }
+    }
+
+    impl RarReader {
+        pub fn open(path: &Path, password: Option<String>) -> Result<Self> {
+            let first = UnrarArchive::new(path).as_first_part().filename().to_path_buf();
+            let mut me = RarReader { path: first, entries: Vec::new(), password, solid: false, encrypted_names: false, comment: None, volumes: 1, archive_size: 0 };
+            me.list()?;
+            Ok(me)
+        }
+
+        fn list(&mut self) -> Result<()> {
+            let mut comment = Vec::new();
+            let mut a = archive(&self.path, &self.password);
+            a.set_comments(&mut comment);
+            let listing = a.open_for_listing().map_err(map)?;
+            self.solid = listing.is_solid();
+            self.encrypted_names = listing.has_encrypted_headers();
+            let mut entries = Vec::new();
+            for (i, h) in listing.enumerate() {
+                let h = h.map_err(map)?;
+                let path = normalize_path(&h.filename.to_string_lossy());
+                if path.is_empty() {
+                    continue;
+                }
+                let modified = crate::util::dos_to_unix((h.file_time >> 16) as u16, (h.file_time & 0xFFFF) as u16);
+                entries.push(Entry {
+                    index: i,
+                    path,
+                    is_dir: h.is_directory(),
+                    size: h.unpacked_size,
+                    packed: None,
+                    modified,
+                    crc32: (!h.is_directory()).then_some(h.file_crc),
+                    method: Some(method_name(h.method)),
+                    encrypted: h.is_encrypted(),
+                    is_symlink: false,
+                    mode: None,
+                });
+            }
+            self.entries = entries;
+            self.comment = String::from_utf8(comment).ok().map(|c| c.trim_end_matches('\0').to_string()).filter(|c| !c.trim().is_empty());
+            let parts = UnrarArchive::new(&self.path).all_parts();
+            let mut volumes = 0;
+            let mut size = 0;
+            if let Some(pattern) = parts.to_str() {
+                for p in glob_like(pattern) {
+                    volumes += 1;
+                    size += fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                }
+            }
+            self.volumes = volumes.max(1);
+            self.archive_size = if size > 0 { size } else { fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0) };
+            Ok(())
+        }
+    }
+
+    /// Expands UnRAR's volume pattern ("x.part?.rar", "x.r??") by listing the folder.
+    fn glob_like(pattern: &str) -> Vec<PathBuf> {
+        let p = Path::new(pattern);
+        let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) else {
+            return Vec::new();
+        };
+        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+        let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+        let mut out: Vec<PathBuf> = rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| wildcard(name, n))).map(|e| e.path()).collect();
+        out.sort();
+        out
+    }
+
+    fn wildcard(pat: &str, s: &str) -> bool {
+        let (p, s): (Vec<char>, Vec<char>) = (pat.to_lowercase().chars().collect(), s.to_lowercase().chars().collect());
+        fn m(p: &[char], s: &[char]) -> bool {
+            match (p.first(), s.first()) {
+                (None, None) => true,
+                (Some('*'), _) => m(&p[1..], s) || (!s.is_empty() && m(p, &s[1..])),
+                (Some('?'), Some(_)) => m(&p[1..], &s[1..]),
+                (Some(a), Some(b)) if a == b => m(&p[1..], &s[1..]),
+                _ => false,
+            }
+        }
+        m(&p, &s)
+    }
+
+    fn method_name(m: u32) -> String {
+        // UnRAR reports 0x30..0x35 (store … best).
+        match m {
+            0x30 => "Store".into(),
+            0x31 => "RAR Fastest".into(),
+            0x32 => "RAR Fast".into(),
+            0x33 => "RAR Normal".into(),
+            0x34 => "RAR Good".into(),
+            0x35 => "RAR Best".into(),
+            _ => "RAR".into(),
+        }
+    }
+
+    impl Reader for RarReader {
+        fn format(&self) -> Format {
+            Format::Rar
+        }
+
+        fn entries(&self) -> &[Entry] {
+            &self.entries
+        }
+
+        fn info(&self) -> ArchiveInfo {
+            let mut info = ArchiveInfo::from_entries(Format::Rar, &self.path.to_string_lossy(), self.archive_size, &self.entries);
+            info.solid = self.solid;
+            info.encrypted_names = self.encrypted_names;
+            info.encrypted |= self.encrypted_names;
+            info.comment = self.comment.clone();
+            info.volumes = self.volumes;
+            info
+        }
+
+        fn set_password(&mut self, password: Option<String>) -> Result<()> {
+            self.password = password;
+            if self.encrypted_names || self.entries.is_empty() {
+                self.list()?;
+            }
+            Ok(())
+        }
+
+        fn extract(&mut self, plan: &Plan, ctx: &Ctx) -> Result<()> {
+            if self.entries.iter().any(|e| e.encrypted && plan.get(e.index).is_some()) && self.password.is_none() {
+                return Err(Error::PasswordRequired);
+            }
+            let mut cursor = archive(&self.path, &self.password).open_for_processing().map_err(map)?;
+            let mut index = 0usize;
+            let last = plan.targets.iter().rposition(|t| t.as_ref().is_some_and(|t| !t.is_dir));
+            loop {
+                if ctx.progress.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                let Some(header) = cursor.read_header().map_err(map)? else { break };
+                let i = index;
+                index += 1;
+                let target = plan.get(i).filter(|t| !t.is_dir);
+                cursor = match target {
+                    Some(t) => {
+                        ctx.progress.set_current(&t.archive_path);
+                        if let Some(parent) = t.path.parent() {
+                            fs::create_dir_all(parent).map_err(|e| Error::at(parent, e))?;
+                        }
+                        if t.replace {
+                            let _ = fs::remove_file(&t.path);
+                        }
+                        match header.extract_to(&t.path) {
+                            Ok(next) => {
+                                ctx.progress.add_bytes(t.size);
+                                ctx.progress.file_done();
+                                let mut r = ctx.report.lock();
+                                r.files += 1;
+                                r.bytes += t.size;
+                                next
+                            }
+                            Err(e) => {
+                                let err = map(e);
+                                if !ctx.keep_broken {
+                                    let _ = fs::remove_file(&t.path);
+                                }
+                                return Err(match err {
+                                    Error::Corrupt(_) => Error::Corrupt(format!("{}: CRC error", t.archive_path)),
+                                    e => e,
+                                });
+                            }
+                        }
+                    }
+                    None => header.skip().map_err(map)?,
+                };
+                if Some(i) == last {
+                    break;
+                }
+            }
+            Ok(())
+        }
+
+        fn test(&mut self, progress: &Progress) -> Result<TestReport> {
+            let mut report = TestReport::default();
+            let mut cursor = archive(&self.path, &self.password).open_for_processing().map_err(map)?;
+            loop {
+                progress.check()?;
+                let Some(header) = cursor.read_header().map_err(map)? else { break };
+                let entry = header.entry();
+                let (name, size, dir) = (entry.filename.to_string_lossy().into_owned(), entry.unpacked_size, entry.is_directory());
+                progress.set_current(&name);
+                cursor = match header.test() {
+                    Ok(next) => {
+                        if !dir {
+                            report.ok += 1;
+                            report.bytes += size;
+                            progress.add_bytes(size);
+                            progress.file_done();
+                        }
+                        next
+                    }
+                    Err(e) => match map(e) {
+                        Error::Corrupt(m) => {
+                            report.failed.push(TestFailure { path: name, error: m });
+                            // UnRAR cannot continue past a broken file in a solid archive.
+                            break;
+                        }
+                        other => return Err(other),
+                    },
+                };
+            }
+            Ok(report)
+        }
+
+        fn read_entry(&mut self, index: usize, limit: u64) -> Result<Vec<u8>> {
+            let mut cursor = archive(&self.path, &self.password).open_for_processing().map_err(map)?;
+            let mut i = 0;
+            while let Some(header) = cursor.read_header().map_err(map)? {
+                if i == index {
+                    let (mut data, _) = header.read().map_err(map)?;
+                    data.truncate(limit as usize);
+                    return Ok(data);
+                }
+                i += 1;
+                cursor = header.skip().map_err(map)?;
+            }
+            Err(Error::Other("no such entry".into()))
+        }
+    }
+}

@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The engine and the CLI on Linux, cross-checked against other tools
+  # (unzip, tar, gzip, bzip2, pyzipper for AES ZIP, py7zr for encrypted 7z).
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Tools to cross-check our archives
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip zip
+          pip install --break-system-packages pyzipper py7zr
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy -p azcore -p az --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test -p azcore -p az --release
+
+  # The whole app on Windows: engine tests there too, the UI checks, and the installer.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: UI dependencies
+        run: npm ci
+      - name: UI checks
+        run: |
+          npm run check
+          npm test
+      - name: Engine tests (Windows)
+        run: cargo test -p azcore --release
+      - name: Lint the app
+        run: |
+          npm run build
+          cargo clippy -p azapp -- -D warnings
+      - name: Build the installer
+        run: npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: astra-zip-windows-${{ github.sha }}
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/astra-zip.exe
+          retention-days: 14
+      - name: CLI
+        run: cargo build --release -p az
+      - uses: actions/upload-artifact@v4
+        with:
+          name: az-cli-windows-${{ github.sha }}
+          path: target/release/az.exe
+          retention-days: 14

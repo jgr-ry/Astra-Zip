@@ -1,0 +1,32 @@
+[workspace]
+members = ["crates/azcore", "crates/azcli", "crates/azapp"]
+default-members = ["crates/azcore", "crates/azcli"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+authors = ["JoseGR"]
+license = "LicenseRef-AstraZip"
+publish = false
+
+[workspace.dependencies]
+azcore = { path = "crates/azcore" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+# Compression is slow in debug; keep tests and `tauri dev` usable.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.test]
+opt-level = 1

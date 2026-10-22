@@ -1,0 +1,182 @@
+//! Explorer integration on Windows: the right-click menu ("Astra Zip ▸
+//! Comprimir…, Extraer aquí…") and "Open with" registrations. Everything
+//! lives under HKEY_CURRENT_USER, so no administrator rights are needed and
+//! uninstalling removes it all.
+
+use azcore::Format;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellStatus {
+    pub supported: bool,
+    pub context_menu: bool,
+    pub associations: Vec<Format>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// Extensions per format we register ("Open with" + our icon).
+pub fn extensions(f: Format) -> &'static [&'static str] {
+    match f {
+        Format::Zip => &["zip"],
+        Format::SevenZ => &["7z"],
+        Format::Rar => &["rar"],
+        Format::Tar => &["tar"],
+        Format::TarGz | Format::Gz => &["gz", "tgz"],
+        Format::TarXz | Format::Xz => &["xz", "txz"],
+        Format::TarBz2 | Format::Bz2 => &["bz2", "tbz2"],
+        Format::TarZst | Format::Zst => &["zst", "tzst"],
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const REGISTERABLE: [Format; 8] = [Format::Zip, Format::SevenZ, Format::Rar, Format::Tar, Format::Gz, Format::Xz, Format::Bz2, Format::Zst];
+
+#[cfg(not(windows))]
+pub fn status() -> ShellStatus {
+    ShellStatus { supported: false, context_menu: false, associations: Vec::new() }
+}
+
+#[cfg(not(windows))]
+pub fn set(_context_menu: bool, _associations: &[Format]) -> Result<ShellStatus, String> {
+    Ok(status())
+}
+
+#[cfg(not(windows))]
+pub fn unregister_all() {}
+
+#[cfg(windows)]
+pub use win::{set, status, unregister_all};
+
+#[cfg(windows)]
+mod win {
+    use std::path::PathBuf;
+
+    use winreg::{enums::*, RegKey};
+
+    use super::*;
+
+    const CLASSES: &str = r"Software\Classes";
+    const MENU: &str = "AstraZip";
+
+    fn exe() -> PathBuf {
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("astra-zip.exe"))
+    }
+
+    fn classes() -> std::io::Result<RegKey> {
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(CLASSES, KEY_ALL_ACCESS)
+    }
+
+    fn notify() {
+        use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+    }
+
+    /// A cascading menu: parent key with MUIVerb + SubCommands, verbs under `shell`.
+    fn write_menu(root: &RegKey, parent: &str, verbs: &[(&str, &str, &str)]) -> std::io::Result<()> {
+        let exe = exe();
+        let exe_s = exe.to_string_lossy();
+        let (menu, _) = root.create_subkey(format!(r"{parent}\shell\{MENU}"))?;
+        menu.set_value("MUIVerb", &"Astra Zip")?;
+        menu.set_value("Icon", &format!("\"{exe_s}\",0"))?;
+        menu.set_value("SubCommands", &"")?;
+        menu.set_value("MultiSelectModel", &"Player")?;
+        for (i, (key, label, flag)) in verbs.iter().enumerate() {
+            let (v, _) = menu.create_subkey(format!(r"shell\{:02}{key}", i + 1))?;
+            v.set_value("MUIVerb", label)?;
+            v.set_value("MultiSelectModel", &"Player")?;
+            let (cmd, _) = v.create_subkey("command")?;
+            cmd.set_value("", &format!("\"{exe_s}\" {flag} \"%1\""))?;
+        }
+        Ok(())
+    }
+
+    fn compress_verbs() -> Vec<(&'static str, &'static str, &'static str)> {
+        vec![("compress", "Comprimir…", "--compress"), ("quickzip", "Comprimir en ZIP aquí", "--compress-to")]
+    }
+
+    fn archive_verbs() -> Vec<(&'static str, &'static str, &'static str)> {
+        vec![
+            ("open", "Abrir con Astra Zip", "--open"),
+            ("smart", "Extraer en carpeta", "--extract-smart"),
+            ("here", "Extraer aquí", "--extract-here"),
+            ("to", "Extraer en…", "--extract-to"),
+        ]
+    }
+
+    pub fn status() -> ShellStatus {
+        let Ok(c) = classes() else {
+            return ShellStatus { supported: true, context_menu: false, associations: Vec::new() };
+        };
+        let context_menu = c.open_subkey(format!(r"*\shell\{MENU}")).is_ok();
+        let associations = REGISTERABLE.iter().copied().filter(|f| c.open_subkey(format!("AstraZip.{}", extensions(*f)[0])).is_ok()).collect();
+        ShellStatus { supported: true, context_menu, associations }
+    }
+
+    pub fn set(context_menu: bool, associations: &[Format]) -> Result<ShellStatus, String> {
+        let c = classes().map_err(|e| e.to_string())?;
+        let exe = exe();
+        let exe_s = exe.to_string_lossy().into_owned();
+
+        // Context menu
+        for parent in ["*", "Directory"] {
+            let _ = c.delete_subkey_all(format!(r"{parent}\shell\{MENU}"));
+        }
+        for f in REGISTERABLE {
+            for ext in extensions(f) {
+                let _ = c.delete_subkey_all(format!(r"SystemFileAssociations\.{ext}\shell\{MENU}"));
+            }
+        }
+        if context_menu {
+            write_menu(&c, "*", &compress_verbs()).map_err(|e| e.to_string())?;
+            write_menu(&c, "Directory", &compress_verbs()).map_err(|e| e.to_string())?;
+            for f in REGISTERABLE {
+                for ext in extensions(f) {
+                    let mut verbs = archive_verbs();
+                    verbs.extend(compress_verbs().into_iter().take(1));
+                    write_menu(&c, &format!(r"SystemFileAssociations\.{ext}"), &verbs).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+
+        // "Open with" + icons
+        for f in REGISTERABLE {
+            for ext in extensions(f) {
+                let progid = format!("AstraZip.{ext}");
+                if associations.contains(&f) {
+                    let (p, _) = c.create_subkey(&progid).map_err(|e| e.to_string())?;
+                    p.set_value("", &format!("Archivo {}", ext.to_uppercase())).map_err(|e| e.to_string())?;
+                    let (icon, _) = p.create_subkey("DefaultIcon").map_err(|e| e.to_string())?;
+                    icon.set_value("", &format!("\"{exe_s}\",0")).map_err(|e| e.to_string())?;
+                    let (cmd, _) = p.create_subkey(r"shell\open\command").map_err(|e| e.to_string())?;
+                    cmd.set_value("", &format!("\"{exe_s}\" \"%1\"")).map_err(|e| e.to_string())?;
+                    let (owp, _) = c.create_subkey(format!(r".{ext}\OpenWithProgids")).map_err(|e| e.to_string())?;
+                    owp.set_value(&progid, &"").map_err(|e| e.to_string())?;
+                    // Become the default only where nothing else claimed the extension.
+                    let (e, _) = c.create_subkey(format!(".{ext}")).map_err(|e| e.to_string())?;
+                    let current: String = e.get_value("").unwrap_or_default();
+                    if current.is_empty() {
+                        e.set_value("", &progid).map_err(|e| e.to_string())?;
+                    }
+                } else {
+                    let _ = c.delete_subkey_all(&progid);
+                    if let Ok(owp) = c.open_subkey_with_flags(format!(r".{ext}\OpenWithProgids"), KEY_ALL_ACCESS) {
+                        let _ = owp.delete_value(&progid);
+                    }
+                    if let Ok(e) = c.open_subkey_with_flags(format!(".{ext}"), KEY_ALL_ACCESS) {
+                        let current: String = e.get_value("").unwrap_or_default();
+                        if current == progid {
+                            let _ = e.delete_value("");
+                        }
+                    }
+                }
+            }
+        }
+        notify();
+        Ok(status())
+    }
+
+    pub fn unregister_all() {
+        let _ = set(false, &[]);
+    }
+}
