@@ -1,4 +1,4 @@
-﻿LangString addOrReinstall ${LANG_CATALAN} "Afegir o reinstal·lar components"
+LangString addOrReinstall ${LANG_CATALAN} "Afegir o reinstal·lar components"
 LangString alreadyInstalled ${LANG_CATALAN} "Ja està instal·lat"
 LangString alreadyInstalledLong ${LANG_CATALAN} "${PRODUCTNAME} ${VERSION} ja està instal·lat. Tria l'operació que vols fer i fes clic a Següent per continuar."
 LangString appRunning ${LANG_CATALAN} "{{product_name}} està obert! Tanca'l i torna-ho a provar."

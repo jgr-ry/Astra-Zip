@@ -26,6 +26,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y unzip zip
           pip install --break-system-packages pyzipper py7zr
+      - name: Installer files without BOM
+        # Tauri adds the UTF-8 BOM itself to the licence and language files;
+        # a second one breaks makensis ("Invalid command: LangString").
+        run: |
+          for f in crates/azapp/bundle/LICENSE.txt crates/azapp/bundle/nsis/*.nsh; do
+            if [ "$(head -c 3 "$f" | od -An -tx1 | tr -d ' ')" = "efbbbf" ]; then echo "::error file=$f::starts with a BOM"; exit 1; fi
+          done
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
