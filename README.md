@@ -38,7 +38,7 @@ La app tiene su propio logo. Cada formato tiene también su propio icono en el E
 | Benchmark | ✓ | ✓ (todos los códecs) |
 | Menú contextual del Explorador | ✓ submenú con iconos y nombres reales | ✓ igual: «Extraer en "Fotos\\"», «Añadir a "Fotos.zip"», con iconos |
 | Hacerse app predeterminada | ✓ (casillas de asociación) | ✓ casillas y un botón «Hacer predeterminada»; si Windows pide confirmarlo, abre Configuración en la página de Astra Zip y marca los formatos que Windows abre con otra app |
-| Arrastrar al Explorador | ✓ | ✓ |
+| Arrastrar al Explorador | ✓ | ✓ al momento, aunque sean archivos grandes: se extraen al soltar, como en 7-Zip |
 | Seleccionar con un recuadro arrastrando | ✓ | ✓ en lista e iconos, con Ctrl/Mayús y desplazamiento automático |
 | Abrir un comprimido dentro de otro | ✓ | ✓ |
 | Extraer varios archivos a la vez | ✓ | ✓, cada uno en su carpeta |
@@ -68,7 +68,7 @@ Lo único de WinRAR que no tiene es lo propio del formato RAR, crear RAR y su re
 | **Seguridad** | Análisis con Microsoft Defender. Contraseñas guardadas en el Administrador de credenciales. |
 | **Vista rápida** | Con la barra espaciadora ves textos, código, imágenes o el volcado hexadecimal sin extraer nada. |
 | **Herramientas** | Checksums (CRC32, SHA-256, BLAKE3), dividir y unir, exportar la lista del archivo (TXT, CSV o HTML) y benchmark. |
-| **Windows** | Menú contextual como el de WinRAR: submenú *Astra Zip* con iconos y los nombres reales («Abrir con Astra Zip», «Extraer ficheros…», «Extraer en "Fotos\\"», «Extraer aquí», «Añadir al archivo…», «Añadir a "Fotos.zip"»). En Windows 11 está en «Mostrar más opciones». Iconos propios por formato, "Abrir con", botón **Hacer predeterminada**, efecto Mica, claro/oscuro y color de acento. |
+| **Windows** | Menú contextual como el de WinRAR: submenú *Astra Zip* con iconos y los nombres reales («Abrir con Astra Zip», «Extraer ficheros…», «Extraer en "Fotos\\"», «Extraer aquí», «Añadir al archivo…», «Añadir a "Fotos.zip"»). En Windows 11 está en «Mostrar más opciones». Lo que se lanza desde ese menú abre solo una ventanita con el progreso (no la app entera) y, al terminar, reutiliza la ventana del Explorador que ya muestra la carpeta en vez de abrir otra. Iconos propios por formato, "Abrir con", botón **Hacer predeterminada**, efecto Mica, claro/oscuro y color de acento. |
 | **Idiomas** | Español, English, Català, Français, Deutsch, Italiano y Português. Se cambia al momento y en "Automático" sigue el idioma de Windows. El menú del Explorador, los tipos de archivo, el autoextraíble y el instalador hablan el mismo idioma. |
 | **Actualizaciones** | Como Astra: busca versiones nuevas al arrancar y cada 6 horas, avisa, las descarga, comprueba la firma de JoseGR y se instala sola. Nunca instala nada sin esa firma. Tras actualizar enseña las novedades. |
 | **Terminal** | `az a`, `az x`, `az l`, `az t`, `az repair`, `az convert`, `az hash`, `az split`, `az join`, `az bench` (`--json` para scripts). |
@@ -177,6 +177,8 @@ Astra Zip is a fast archive manager with an Apple-style interface, meant to repl
 - a WinRAR-style Explorer menu (its own shell extension, with icons and real names such as *Extract to "Photos\\"*);
 - its own icon per archive format;
 - a *Make default* button;
+- jobs started from the Explorer menu show only a small progress window, and the folder's existing Explorer window is reused;
+- dragging files out to the desktop starts at once (they are extracted at the drop, as 7-Zip does);
 - "Open with", drag-out and Mica.
 
 It ships with `az`, a command-line twin. Build with `npm ci && npx tauri build`. Made by JoseGR.

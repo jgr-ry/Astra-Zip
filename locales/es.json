@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} está lista para instalar."
   },
   "whatsNew": {
+    "v0_2_1": [
+      "Abre todo lo que abre WinRAR (ISO, CAB, ARJ, LZH, Z, LZ, UUE, ZIPX…), con menú del Explorador como el de WinRAR y botón «Hacer predeterminada».",
+      "Arrastrar archivos al escritorio o a una carpeta funciona al momento, aunque sean grandes.",
+      "«Extraer aquí» desde el Explorador muestra solo una ventana pequeña con el progreso y no abre otra ventana de la carpeta.",
+      "Selección con recuadro, y muchos fallos corregidos: la app ya no se queda bloqueada mientras trabaja."
+    ],
     "v0_2_0": [
       "Abre todo lo que abre WinRAR: ISO (también las de Windows), CAB, ARJ, LZH, Z, LZ, UUE, ZIPX y RAR autoextraíbles.",
       "Menú del Explorador como el de WinRAR, con iconos y los nombres reales: «Extraer en \"Fotos\\\"», «Añadir a \"Fotos.zip\"».",
