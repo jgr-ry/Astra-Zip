@@ -10,6 +10,7 @@
   let { state: st }: { state: BatchResultSheetState } = $props();
   const ok = $derived(st.items.filter((i) => !i.error).length);
   const failed = $derived(st.items.length - ok);
+  import { errorMessage } from '../../stores/actions';
 </script>
 
 <Sheet
@@ -29,7 +30,7 @@
         <div class="names">
           <strong class="truncate" title={it.archive}>{hostBasename(it.archive)}</strong>
           {#if it.error}
-            <span class="e truncate" title={it.error.message}><Icon name="xCircle" size={12} />{it.error.message}</span>
+            <span class="e truncate" title={it.error.message}><Icon name="xCircle" size={12} />{errorMessage(it.error)}</span>
           {:else}
             <span class="d truncate" title={it.dest ?? ''}><Icon name="chevronRight" size={10} stroke={2} />{it.dest}</span>
           {/if}

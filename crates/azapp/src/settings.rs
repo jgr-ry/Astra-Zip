@@ -25,6 +25,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// The first-run setup was completed (or skipped).
     pub setup_done: bool,
+    /// The Explorer integration the user chose, so installs and updates bring
+    /// it back as it was (None = never chosen: the defaults apply).
+    pub shell_menu: Option<bool>,
+    pub shell_formats: Option<Vec<Format>>,
 }
 
 impl Default for Settings {
@@ -44,6 +48,8 @@ impl Default for Settings {
             show_hidden: true,
             check_updates: true,
             setup_done: false,
+            shell_menu: None,
+            shell_formats: None,
         }
     }
 }

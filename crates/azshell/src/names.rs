@@ -38,7 +38,9 @@ pub fn is_archive_name(name: &str) -> bool {
 }
 
 pub fn kind(paths: &[&Path], is_dir: impl Fn(&Path) -> bool) -> Kind {
-    let all_archives = !paths.is_empty() && paths.iter().all(|p| !is_dir(p) && p.file_name().and_then(|n| n.to_str()).is_some_and(is_archive_name));
+    // Names first: asking the disk (is_dir) can be slow on network drives, and
+    // Explorer waits for this menu.
+    let all_archives = !paths.is_empty() && paths.iter().all(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_archive_name)) && !paths.iter().any(|p| is_dir(p));
     if all_archives {
         Kind::Archives
     } else {

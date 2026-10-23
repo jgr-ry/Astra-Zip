@@ -279,6 +279,7 @@ export function createMockBackend(): Backend {
 
   const backend: Backend = {
     isMock: true,
+    windowLabel: 'main',
 
     async openArchive(path, password) {
       await delay(220);
@@ -445,6 +446,9 @@ export function createMockBackend(): Backend {
       if (!ok) return null;
       a.password = a.needsPassword ? D.MOCK_PASSWORD : savedPw[0];
       return snapshot(a);
+    },
+    async dragOut() {
+      throw err('unsupported', 'native drag');
     },
     async startDrag(paths) {
       console.info('[mock] startDrag', paths);
@@ -632,6 +636,9 @@ export function createMockBackend(): Backend {
     async revealPath(path) {
       console.info('[mock] revealPath', path);
     },
+    async showFolder(path) {
+      console.info('[mock] showFolder', path);
+    },
     async openPath(path) {
       console.info('[mock] openPath', path);
     },
@@ -757,6 +764,7 @@ export function createMockBackend(): Backend {
         return () => {};
       },
       async setCompact() {},
+      async fitStandalone() {},
       async setTheme() {},
     },
   };

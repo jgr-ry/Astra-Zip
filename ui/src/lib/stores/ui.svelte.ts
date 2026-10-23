@@ -1,5 +1,6 @@
 // Top-level view state: which screen, sheets, dialogs and overlays are showing.
 import type { PathInfo, Format, BatchItem, ScanReport } from '../api';
+import { jobs } from './jobs.svelte';
 
 export type ToolId = 'find' | 'repair' | 'convert' | 'test' | 'checksums' | 'split' | 'benchmark';
 export type SettingsPane = 'general' | 'compression' | 'extraction' | 'passwords' | 'integration' | 'updates' | 'advanced' | 'about';
@@ -92,6 +93,8 @@ class UiStore {
   }
 
   confirm(opts: Omit<ConfirmState, 'resolve'>): Promise<boolean> {
+    // A question still open is answered "no" rather than left waiting forever.
+    this.confirmDialog?.resolve(false);
     return new Promise((resolve) => {
       this.confirmDialog = {
         ...opts,
@@ -104,6 +107,7 @@ class UiStore {
   }
 
   askPassword(name: string, attempt: (pw: string) => Promise<void>): Promise<boolean> {
+    this.passwordDialog?.resolve(false);
     return new Promise((resolve) => {
       this.passwordDialog = {
         name,
@@ -116,9 +120,20 @@ class UiStore {
     });
   }
 
+  /** A ZIP to load in the Repair tool when it opens (handed over from Home or the browser). */
+  repairPath = $state<string | null>(null);
+
+  /** Opens the Repair tool with an archive already chosen. */
+  repair(path: string) {
+    this.repairPath = path;
+    this.showTool('repair');
+    // Already open: it hears this; opening now: it reads repairPath on mount.
+    queueMicrotask(() => window.dispatchEvent(new CustomEvent('astra:repair-path', { detail: path })));
+  }
+
   /** Is any modal surface open (keyboard shortcuts of the browser are suspended)? */
   get modal() {
-    return !!(this.sheet || this.confirmDialog || this.passwordDialog || this.quickLook || this.setup || this.whatsNew);
+    return !!(this.sheet || this.confirmDialog || this.passwordDialog || this.quickLook || this.setup || this.whatsNew || jobs.pendingConflict);
   }
 }
 

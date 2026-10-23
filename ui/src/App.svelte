@@ -33,6 +33,9 @@
   import { runDemo } from './lib/demo';
 
   let ready = $state(false);
+  // A small window opened for one Explorer job: only its progress, nothing else.
+  const mini = api.windowLabel.startsWith('mini-');
+  if (mini) ui.view = 'standalone';
 
   onMount(() => {
     const offs: (() => void)[] = [];
@@ -46,12 +49,14 @@
       }));
       offs.push(await api.listen('app://drag-enter', () => (ui.dragging = true)));
       offs.push(await api.listen('app://drag-leave', () => (ui.dragging = false)));
-      void recents.refresh();
-      void passwords.load();
-      await updates.start();
+      if (!mini) {
+        void recents.refresh();
+        void passwords.load();
+        await updates.start();
+      }
       ready = true;
       const req = await api.startupRequest().catch(() => null);
-      const standalone = !!req?.standalone;
+      const standalone = mini || !!req?.standalone;
       if (!standalone && !settings.value.setupDone) ui.setup = true;
       else if (!standalone) {
         const wn = await api.whatsNew().catch(() => null);
@@ -70,7 +75,7 @@
   // global shortcuts
   function onkeydown(e: KeyboardEvent) {
     const mod = e.ctrlKey || e.metaKey;
-    if (!mod || ui.modal) return;
+    if (!mod || ui.modal || ui.view === 'standalone') return;
     const k = e.key.toLowerCase();
     if (k === 'o') {
       e.preventDefault();

@@ -34,7 +34,9 @@ type Buffered =
 class Jobs {
   list = $state<Job[]>([]);
   #waiters = new Map<number, Waiter>();
-  #buffer = new Map<number, Buffered[]>();
+  /** Events for job ids not tracked (yet): kept a short while, then dropped
+   * (other windows' jobs also arrive here). */
+  #buffer = new Map<number, { at: number; events: Buffered[] }>();
   #started = false;
   /** wall time of the most recently finished job */
   lastElapsedMs = 0;
@@ -55,7 +57,14 @@ class Jobs {
     await api.listen('job://done', ({ jobId, result }) => this.#apply(jobId, { t: 'done', r: result }));
     await api.listen('job://error', ({ jobId, error }) => this.#apply(jobId, { t: 'error', e: error }));
     await api.listen('job://conflict', ({ jobId, conflict }) => this.#apply(jobId, { t: 'conflict', c: conflict }));
+    // Files dropped from a drag-out are extracted by a job the UI didn't start.
+    await api.listen('app://drag-job', ({ jobId, name }) => {
+      this.track(jobId, 'extract', name).catch((e) => this.onBackgroundError?.(e));
+    });
   }
+
+  /** Reports failures of jobs started outside the UI (set by the actions module). */
+  onBackgroundError: ((e: unknown) => void) | null = null;
 
   /**
    * Registers a job id returned by a command and resolves with its result
@@ -82,7 +91,7 @@ class Jobs {
     const buffered = this.#buffer.get(jobId);
     if (buffered) {
       this.#buffer.delete(jobId);
-      for (const b of buffered) this.#apply(jobId, b);
+      for (const b of buffered.events) this.#apply(jobId, b);
     }
     return p;
   }
@@ -119,9 +128,13 @@ class Jobs {
     const job = this.list.find((j) => j.id === jobId);
     if (!job) {
       // event arrived before `track` (the command promise has not resolved yet)
-      const arr = this.#buffer.get(jobId) ?? [];
-      arr.push(ev);
-      this.#buffer.set(jobId, arr);
+      const now = Date.now();
+      const entry = this.#buffer.get(jobId) ?? { at: now, events: [] };
+      // Only the last progress matters; the end events are kept.
+      if (ev.t === 'progress') entry.events = entry.events.filter((b) => b.t !== 'progress');
+      entry.events.push(ev);
+      this.#buffer.set(jobId, entry);
+      for (const [id, b] of this.#buffer) if (now - b.at > 15_000) this.#buffer.delete(id);
       return;
     }
     switch (ev.t) {

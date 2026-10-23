@@ -127,10 +127,13 @@
     startMarquee(e, { scroller, hits: rowsUnder, show: (r) => (band = r) }, onEmpty);
   }
 
-  /** On a row: the name and icon drag the files out; the rest of the row starts a selection rectangle. */
+  /**
+   * On a row: a selected row, or the name and icon of any row, drags the files
+   * out; the rest of an unselected row starts a selection rectangle (Explorer).
+   */
   function rowDown(e: PointerEvent, n: Node) {
     const onName = (e.target as Element).closest('.name, .arc-icon, .file-icon');
-    if (onName) armDragOut(e, n);
+    if (onName || archive.selection.has(n.path)) armDragOut(e, n);
     else marquee(e, false);
   }
 

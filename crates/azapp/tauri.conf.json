@@ -24,7 +24,8 @@
         "transparent": true,
         "visible": false,
         "shadow": true,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "create": false
       }
     ],
     "security": {
@@ -48,84 +49,6 @@
       "icons/128x128@2x.png",
       "icons/icon.ico",
       "icons/icon.png"
-    ],
-    "fileAssociations": [
-      {
-        "ext": [
-          "zip"
-        ],
-        "name": "Archivo ZIP",
-        "description": "Archivo ZIP",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "7z"
-        ],
-        "name": "Archivo 7-Zip",
-        "description": "Archivo 7-Zip",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "rar"
-        ],
-        "name": "Archivo RAR",
-        "description": "Archivo RAR",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "tar"
-        ],
-        "name": "Archivo TAR",
-        "description": "Archivo TAR",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "gz",
-          "tgz"
-        ],
-        "name": "Archivo GZip",
-        "description": "Archivo GZip",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "xz",
-          "txz"
-        ],
-        "name": "Archivo XZ",
-        "description": "Archivo XZ",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "bz2",
-          "tbz2"
-        ],
-        "name": "Archivo BZip2",
-        "description": "Archivo BZip2",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "zst",
-          "tzst"
-        ],
-        "name": "Archivo Zstandard",
-        "description": "Archivo Zstandard",
-        "role": "Editor"
-      },
-      {
-        "ext": [
-          "001"
-        ],
-        "name": "Volumen de archivo dividido",
-        "description": "Volumen de archivo dividido",
-        "role": "Editor"
-      }
     ],
     "windows": {
       "webviewInstallMode": {

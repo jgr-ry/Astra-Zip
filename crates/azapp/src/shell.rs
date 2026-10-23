@@ -151,8 +151,11 @@ pub fn set(_context_menu: bool, _associations: &[Format], _prefs: &crate::settin
 #[cfg(not(windows))]
 pub fn unregister_all() {}
 
+#[cfg(not(windows))]
+pub fn migrate_installer_associations() {}
+
 #[cfg(windows)]
-pub use win::{make_default, set, status, unregister_all};
+pub use win::{make_default, migrate_installer_associations, set, status, unregister_all};
 
 #[cfg(windows)]
 mod win {
@@ -459,9 +462,79 @@ mod win {
     pub fn unregister_all() {
         let _ = set(false, &[], &Settings::default());
         let user = RegKey::predef(HKEY_CURRENT_USER);
-        let _ = user.delete_subkey_all(r"Software\AstraZip\Menu");
+        let _ = user.delete_subkey_all(r"Software\AstraZip");
         if let Ok(a) = user.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved", KEY_ALL_ACCESS) {
             let _ = a.delete_value(MENU_CLSID);
+        }
+        // Leave no empty "Open with" lists behind.
+        if let Ok(c) = classes() {
+            for f in REGISTERABLE {
+                for ext in extensions(f).iter().chain(extra_extensions(true)) {
+                    let key = format!(r".{ext}\OpenWithProgids");
+                    let empty = c.open_subkey(&key).is_ok_and(|k| k.enum_values().next().is_none() && k.enum_keys().next().is_none());
+                    if empty {
+                        let _ = c.delete_subkey(&key);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Versions up to 0.2.0 also let the installer associate the formats
+    /// (classes such as "Archivo ZIP", with "<class>_backup" values). The two
+    /// registrations fought: unticked formats came back on every update, and
+    /// uninstalling could leave .zip pointing at a class that no longer
+    /// existed. Undo the installer's part; the app's own registration stays.
+    pub fn migrate_installer_associations() {
+        const OLD: [(&str, &str); 13] = [
+            ("zip", "Archivo ZIP"),
+            ("7z", "Archivo 7-Zip"),
+            ("rar", "Archivo RAR"),
+            ("tar", "Archivo TAR"),
+            ("gz", "Archivo GZip"),
+            ("tgz", "Archivo GZip"),
+            ("xz", "Archivo XZ"),
+            ("txz", "Archivo XZ"),
+            ("bz2", "Archivo BZip2"),
+            ("tbz2", "Archivo BZip2"),
+            ("zst", "Archivo Zstandard"),
+            ("tzst", "Archivo Zstandard"),
+            ("001", "Volumen de archivo dividido"),
+        ];
+        let Ok(c) = classes() else { return };
+        let mut touched = false;
+        for (ext, class) in OLD {
+            let Ok(e) = c.open_subkey_with_flags(format!(".{ext}"), KEY_ALL_ACCESS) else { continue };
+            let backup_name = format!("{class}_backup");
+            let backup: Option<String> = e.get_value(&backup_name).ok();
+            // What .ext meant before any Astra Zip install (never one of ours).
+            let original = backup.filter(|b| !b.is_empty() && !b.starts_with("AstraZip.") && !b.starts_with("Archivo ") && !b.starts_with("Volumen de"));
+            let current: String = e.get_value("").unwrap_or_default();
+            if current == class {
+                touched = true;
+                let _ = match &original {
+                    Some(o) => e.set_value("", o),
+                    None => e.delete_value(""),
+                };
+            }
+            let previous: String = e.get_value("AstraZip.Previous").unwrap_or_default();
+            if previous == class {
+                let _ = match &original {
+                    Some(o) => e.set_value("AstraZip.Previous", o),
+                    None => e.set_value("AstraZip.Previous", &""),
+                };
+            }
+            if e.delete_value(&backup_name).is_ok() {
+                touched = true;
+            }
+        }
+        for (_, class) in OLD {
+            if c.delete_subkey_all(class).is_ok() {
+                touched = true;
+            }
+        }
+        if touched {
+            notify();
         }
     }
 }

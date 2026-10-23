@@ -35,7 +35,7 @@ export const ARCHIVE_FILTER = () => [
 
 const archiveName = () => (archive.opened ? hostBasename(archive.opened.info.path) : '');
 
-function errorMessage(e: AzError): string {
+export function errorMessage(e: AzError): string {
   return t(`errors.${e.kind}` as 'errors.other');
 }
 
@@ -58,6 +58,7 @@ export async function openArchive(path: string): Promise<boolean> {
   ui.view = 'browser';
   try {
     let opened: OpenedArchive;
+    let typed: string | null = null;
     try {
       opened = await api.openArchive(path);
     } catch (e) {
@@ -66,7 +67,7 @@ export async function openArchive(path: string): Promise<boolean> {
       let result: OpenedArchive | null = null;
       const ok = await ui.askPassword(name, async (pw) => {
         result = await api.openArchive(path, pw);
-        archive.password = pw;
+        typed = pw;
       });
       if (!ok || !result) {
         archive.loading = null;
@@ -76,6 +77,9 @@ export async function openArchive(path: string): Promise<boolean> {
       opened = result;
     }
     if (archive.opened && archive.opened.id !== opened.id) void api.closeArchive(archive.opened.id).catch(() => {});
+    // The engine keeps each archive's password; a password typed for the
+    // previous archive must not follow us into this one.
+    archive.password = typed;
     archive.setOpened(opened, settings.value.showHidden);
     archive.loading = null;
     void recents.refresh();
@@ -116,11 +120,13 @@ async function ensurePassword(): Promise<boolean> {
   // saved passwords first: continue silently when one of them works
   const viaSaved = await api.trySavedPasswords(a.id).catch(() => null);
   if (viaSaved) {
-    archive.setOpened(viaSaved, settings.value.showHidden, true);
+    if (archive.opened?.id === a.id) archive.setOpened(viaSaved, settings.value.showHidden, true);
     return true;
   }
   return ui.askPassword(hostBasename(a.info.path), async (pw) => {
     const refreshed = await api.setPassword(a.id, pw);
+    // Another archive may have been opened meanwhile: only update this one.
+    if (archive.opened?.id !== a.id) return;
     archive.password = pw;
     archive.setOpened(refreshed, settings.value.showHidden, true);
   });
@@ -141,7 +147,9 @@ async function withPassword<T>(fn: () => Promise<T>): Promise<T> {
 // ───────── destinations ─────────
 
 export function destinations() {
-  const a = archive.opened;
+  // An archive opened from inside another is a temp copy: "next to it" means
+  // next to the outermost archive, the one on the user's disk.
+  const a = archive.parents[0]?.opened ?? archive.opened;
   const next = a ? hostDirname(a.info.path) : null;
   const s = settings.sys;
   return {
@@ -178,7 +186,9 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
     const dest = req.createFolder ? await api.smartDestination(a.id, req.dest) : req.dest;
     const selection = minimalSelection(req.selection);
     // when extracting a selection from inside a folder, keep paths relative to that folder
-    const base = selection.length && archive.folder ? archive.folder : null;
+    // (not for search hits from elsewhere in the archive: they'd be left out)
+    const inFolder = (p: string) => p === archive.folder || p.startsWith(archive.folder + '/');
+    const base = selection.length && archive.folder && selection.every(inFolder) ? archive.folder : null;
     const options: ExtractOptions = {
       dest,
       selection,
@@ -194,10 +204,12 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
     );
     const target = report?.dest ?? dest;
     if (deleteAfter) {
-      // the engine deleted and closed the archive
-      archive.clear();
-      ui.inspector = false;
-      ui.view = 'home';
+      // the engine deleted and closed the archive (clear it only if it is still the one shown)
+      if (archive.opened?.id === a.id) {
+        archive.clear();
+        ui.inspector = false;
+        ui.view = 'home';
+      }
       void recents.refresh();
       toasts.success(t('extract.deletedToast', { name }), { label: t('common.showInFolder'), run: () => void api.revealPath(target) });
     } else {
@@ -206,7 +218,7 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
         run: () => void api.revealPath(target),
       });
     }
-    if (req.openAfter) void api.openPath(target);
+    if (req.openAfter) void api.showFolder(target);
     return report;
   } catch (e) {
     reportError(e, t('toast.failed'));
@@ -285,11 +297,10 @@ async function edit(ops: EditOp[], kind: JobKind = 'edit'): Promise<boolean> {
   const a = archive.opened;
   if (!a || !a.canEdit) return false;
   try {
-    const result = await jobs.run<OpenedArchive>(
-      () => api.editArchive(a.id, ops, archive.password ?? undefined),
-      kind,
-      archiveName(),
-    );
+    // The engine knows this archive's password; sending ours could be another archive's.
+    const result = await jobs.run<OpenedArchive>(() => api.editArchive(a.id, ops), kind, archiveName());
+    // Another archive may have been opened while this one was being edited.
+    if (archive.opened?.id !== a.id) return true;
     if (result && typeof result === 'object' && 'entries' in result) archive.setOpened(result, settings.value.showHidden, true);
     else archive.setOpened(await api.reloadArchive(a.id), settings.value.showHidden, true);
     return true;
@@ -413,7 +424,12 @@ export async function copyText(text: string): Promise<boolean> {
 
 /** Files dropped onto the window. */
 export async function handleDrop(paths: string[]) {
-  if (!paths.length) return;
+  if (!paths.length || ui.view === 'standalone') return;
+  // A dialog or sheet is waiting for an answer: don't open something behind it.
+  if (ui.modal) {
+    toasts.info(t('browser.dropBusy'));
+    return;
+  }
   if (ui.view === 'tool' && ui.tool === 'checksums') {
     window.dispatchEvent(new CustomEvent('astra:checksums-drop', { detail: paths }));
     return;
@@ -544,7 +560,7 @@ async function standaloneExtract(paths: string[], mode: 'here' | 'smart' | 'fold
           run: () => void api.revealPath(report.dest ?? dest),
         });
       } else if (settings.value.afterExtract === 'openFolder') {
-        void api.openPath(report.dest ?? dest);
+        void api.showFolder(report.dest ?? dest);
       }
     } catch (e) {
       allOk = false;
@@ -689,12 +705,30 @@ export async function dragOut(paths: string[]) {
     return;
   }
   try {
+    // Windows: the drag starts now and the files are extracted at the drop.
+    await api.dragOut(a.id, sel);
+    return;
+  } catch (e) {
+    const err = toAzError(e);
+    if (err.kind === 'passwordRequired') {
+      // A drag can't stop to ask: ask now, and the next drag works.
+      if (await ensurePassword()) toasts.info(t('browser.dragAgain'));
+      return;
+    }
+    if (err.kind !== 'unsupported') {
+      reportError(e);
+      return;
+    }
+  }
+  try {
     const files = await withPassword(() => api.extractToTemp(a.id, sel));
     if (files.length) await api.startDrag(files, DRAG_ICON);
   } catch (e) {
     reportError(e);
   }
 }
+
+jobs.onBackgroundError = (e) => reportError(e, t('toast.failed'));
 
 // ───────── antivirus ─────────
 

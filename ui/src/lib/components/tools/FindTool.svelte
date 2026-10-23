@@ -74,6 +74,10 @@
       pattern = '*.pdf';
       queueMicrotask(() => void run());
     } else input?.focus();
+    // Leaving the tool stops its search: nothing would show the result.
+    return () => {
+      if (jobId !== null) void jobs.cancel(jobId);
+    };
   });
 
   const shortArchiveDir = (p: string) => {

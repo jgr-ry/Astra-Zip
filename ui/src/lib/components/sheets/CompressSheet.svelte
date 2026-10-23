@@ -57,6 +57,10 @@
         : hostBasename(hostDirname(firstSource)) || 'Archivo',
   );
 
+  // What we last filled in ourselves: a field the user has changed since is theirs.
+  // svelte-ignore state_referenced_locally
+  let suggested = { location, baseName };
+
   // ask the engine for a better suggestion (unique names, etc.)
   $effect(() => {
     if (st.output || !sources.length) return;
@@ -68,8 +72,10 @@
       )
       .then((out) => {
         if (!out) return;
-        location = hostDirname(out) || location;
-        baseName = stripArchiveExt(hostBasename(out));
+        const next = { location: hostDirname(out) || location, baseName: stripArchiveExt(hostBasename(out)) };
+        if (location === suggested.location) location = next.location;
+        if (baseName === suggested.baseName) baseName = next.baseName;
+        suggested = next;
       })
       .catch(() => {});
   });

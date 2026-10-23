@@ -132,10 +132,7 @@ export function moreMenu(button: HTMLElement) {
         label: t('browser.repair'),
         icon: 'wrench',
         disabled: a.info.format !== 'zip',
-        action: () => {
-          ui.showTool('repair');
-          queueMicrotask(() => window.dispatchEvent(new CustomEvent('astra:repair-path', { detail: a.info.path })));
-        },
+        action: () => ui.repair(a.info.path),
       },
       {
         label: t('browser.comment'),

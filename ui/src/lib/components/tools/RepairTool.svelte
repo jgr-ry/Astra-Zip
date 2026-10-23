@@ -25,9 +25,14 @@
 
   onMount(() => {
     const h = (e: Event) => {
+      ui.repairPath = null;
       setPath((e as CustomEvent<string>).detail);
       if (ui.demo === 'repair') void run();
     };
+    if (ui.repairPath) {
+      setPath(ui.repairPath);
+      ui.repairPath = null;
+    }
     window.addEventListener('astra:repair-path', h);
     return () => window.removeEventListener('astra:repair-path', h);
   });

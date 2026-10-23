@@ -23,7 +23,7 @@ use std::{
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-pub use plan::{plan, Conflict, ConflictAnswer, ConflictChoice, Plan, Target};
+pub use plan::{plan, AskFn, Conflict, ConflictAnswer, ConflictChoice, Plan, Target};
 
 use crate::{
     entry::{ArchiveInfo, Entry},

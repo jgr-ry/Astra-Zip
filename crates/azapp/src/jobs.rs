@@ -33,6 +33,11 @@ struct Running {
 }
 
 impl Jobs {
+    /// Whether any job is still running (an update must not cut one short).
+    pub fn any_running(&self) -> bool {
+        !self.running.lock().is_empty()
+    }
+
     pub fn cancel(&self, id: u32) {
         if let Some(r) = self.running.lock().get_mut(&id) {
             r.progress.cancel();

@@ -6,6 +6,23 @@ use std::path::{Path, PathBuf};
 use azcore::{Archive, Error, ExtractOptions, Overwrite, Progress};
 use serde::Serialize;
 
+/// Deletes what earlier runs left in the temp area (files opened from an
+/// archive, dragged out, nested archives) once it is a day old: by then
+/// whatever app opened them, or the drop that copied them, is long done.
+pub fn sweep_temp() {
+    let root = std::env::temp_dir().join("AstraZip");
+    let Ok(dir) = std::fs::read_dir(&root) else { return };
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in dir.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+        if !old {
+            continue;
+        }
+        let p = e.path();
+        let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+    }
+}
+
 /// Folder for files extracted only to be opened, dragged or scanned.
 pub fn temp_area(tag: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -15,12 +32,18 @@ pub fn temp_area(tag: &str) -> PathBuf {
 /// Extracts some entries (by archive path) to a fresh temp folder, keeping
 /// their names at the top: returns the paths created.
 pub fn extract_to_temp(a: &mut Archive, paths: &[String], tag: &str) -> Result<Vec<PathBuf>, Error> {
-    let dest = temp_area(tag);
+    extract_into(a, paths, &temp_area(tag), &Progress::new())
+}
+
+/// Extracts some entries into `dest`, each by its own name at the top.
+pub fn extract_into(a: &mut Archive, paths: &[String], dest: &Path, progress: &Progress) -> Result<Vec<PathBuf>, Error> {
+    let dest = dest.to_path_buf();
     let mut out = Vec::new();
     for p in paths {
         let base = p.rsplit_once('/').map(|(b, _)| b.to_string());
         let opts = ExtractOptions { dest: dest.clone(), selection: vec![p.clone()], base, overwrite: Overwrite::Rename, ..Default::default() };
-        a.extract(&opts, None, &Progress::new())?;
+        a.extract(&opts, None, progress)?;
+        progress.reset_done();
         let name = p.rsplit('/').next().unwrap_or(p);
         if let Ok(Some(path)) = azcore::paths::safe_join(&dest, name) {
             out.push(path);
@@ -46,6 +69,14 @@ pub fn scan(a: &mut Archive, progress: &Progress) -> Result<ScanReport, Error> {
         return Ok(ScanReport { available: false, clean: false, threats: Vec::new(), files: 0 });
     };
     let dest = temp_area("scan");
+    // The extracted copy goes away whatever happens (error, cancel, threats).
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dest.clone());
     progress.set_phase("extract");
     let opts = ExtractOptions { dest: dest.clone(), overwrite: Overwrite::Rename, keep_broken: true, ..Default::default() };
     let rep = a.extract(&opts, None, progress)?;
@@ -60,7 +91,6 @@ pub fn scan(a: &mut Archive, progress: &Progress) -> Result<ScanReport, Error> {
     // Exit code 2 = threats found; their names follow "Threat".
     let threats: Vec<String> = text.lines().filter(|l| l.trim_start().starts_with("Threat")).map(|l| l.trim().to_string()).collect();
     let clean = out.status.code() == Some(0);
-    let _ = std::fs::remove_dir_all(&dest);
     Ok(ScanReport { available: true, clean, threats, files: rep.files })
 }
 
@@ -101,22 +131,42 @@ pub enum Into {
     Folder,
 }
 
-pub fn extract_many(paths: &[String], dest: Option<&Path>, into: Into, progress: &Progress) -> Result<Vec<BatchItem>, Error> {
+pub fn extract_many(
+    paths: &[String],
+    dest: Option<&Path>,
+    into: Into,
+    overwrite: Overwrite,
+    ask: Option<&azcore::read::AskFn<'_>>,
+    progress: &Progress,
+) -> Result<Vec<BatchItem>, Error> {
     let mut out = Vec::new();
     for p in paths {
         progress.check()?;
         let path = Path::new(p);
         progress.set_current(p);
-        let item = match Archive::open(path, None) {
-            Ok(mut a) => {
+        // Encrypted names need the password up front: try the saved ones.
+        let opened = match Archive::open(path, None) {
+            Err(Error::PasswordRequired) => saved_passwords().into_iter().find_map(|pw| Archive::open(path, Some(&pw)).ok().map(|a| (a, Some(pw)))).ok_or(Error::PasswordRequired),
+            other => other.map(|a| (a, None)),
+        };
+        let item = match opened {
+            Ok((mut a, known)) => {
+                // Encrypted contents: the password already known, else a saved one that works.
+                if known.is_none() && a.entries().iter().any(|e| e.encrypted) {
+                    for pw in saved_passwords() {
+                        if password_works(&mut a, &pw) {
+                            break;
+                        }
+                    }
+                }
                 let parent = dest.map(Path::to_path_buf).or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
                 let target = match into {
                     Into::Smart => a.smart_destination(&parent),
                     Into::Folder => parent.join(azcore::paths::archive_stem(path)),
                     Into::Here => parent,
                 };
-                let opts = ExtractOptions { dest: target.clone(), overwrite: Overwrite::Rename, ..Default::default() };
-                match a.extract(&opts, None, progress) {
+                let opts = ExtractOptions { dest: target.clone(), overwrite, ..Default::default() };
+                match a.extract(&opts, ask, progress) {
                     Ok(r) => BatchItem { archive: p.clone(), dest: Some(target.to_string_lossy().into_owned()), files: r.files, error: None },
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
                     Err(e) => BatchItem { archive: p.clone(), dest: None, files: 0, error: Some(e) },

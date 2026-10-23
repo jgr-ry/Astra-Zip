@@ -13,7 +13,7 @@ export type UpdateState =
   | { s: 'installing'; m: UpdateManifest }
   | { s: 'error'; code: string; during: 'check' | 'install'; m?: UpdateManifest };
 
-const KNOWN_ERRORS = ['network', 'server', 'noBuild', 'notConfigured', 'unsupported', 'busy', 'signature', 'install', 'noUpdate'];
+const KNOWN_ERRORS = ['network', 'server', 'noBuild', 'notConfigured', 'unsupported', 'busy', 'signature', 'install', 'noUpdate', 'jobsRunning'];
 
 /** Update commands reject with plain string codes; anything else becomes "unknown". */
 export function updateErrorCode(e: unknown): string {
@@ -49,7 +49,7 @@ class UpdatesStore {
     await api.listen('app://update-available', (ev) => {
       if (this.#noticed.has(ev.version)) return;
       this.#noticed.add(ev.version);
-      if (this.state.s === 'idle' || this.state.s === 'upToDate')
+      if (this.state.s === 'idle' || this.state.s === 'upToDate' || (this.state.s === 'error' && this.state.during === 'check'))
         this.state = { s: 'available', m: { version: ev.version, notes: ev.notes, date: null } };
       toasts.show({
         tone: 'info',

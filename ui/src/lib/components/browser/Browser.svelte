@@ -91,6 +91,9 @@
       return;
     }
     if (archive.renaming) return;
+    // A focused button, link or other control keeps its own keys (Enter and
+    // Space press it); the file list's shortcuts are for the list itself.
+    if (target.closest('button, a, [role="button"], [role="radio"], [role="menuitem"], [role="checkbox"], [role="switch"], select')) return;
 
     const step = archive.view === 'grid' ? gridCols : 1;
     switch (e.key) {

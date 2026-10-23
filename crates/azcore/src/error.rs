@@ -26,6 +26,10 @@ pub enum Error {
     Cancelled,
     #[error("unsafe path in archive: {0}")]
     UnsafePath(String),
+    /// Another task is using the archive right now (the app's quick commands
+    /// give up instead of freezing until it ends).
+    #[error("another task is still using this archive")]
+    Busy,
     #[error("{0}")]
     Other(String),
 }
@@ -48,6 +52,7 @@ impl Error {
             Error::NotAnArchive => "notAnArchive",
             Error::Cancelled => "cancelled",
             Error::UnsafePath(_) => "unsafePath",
+            Error::Busy => "busy",
             Error::Other(_) => "other",
         }
     }

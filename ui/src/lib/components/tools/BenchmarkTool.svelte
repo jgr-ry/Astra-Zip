@@ -42,6 +42,10 @@
 
   onMount(() => {
     if (ui.demo === 'benchmark') void run();
+    // Leaving the tool stops the benchmark: nothing would show the result.
+    return () => {
+      if (jobId !== null && running) void jobs.cancel(jobId);
+    };
   });
 </script>
 

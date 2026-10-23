@@ -5,6 +5,15 @@
   import { jobs } from '../stores/jobs.svelte';
   import { settings } from '../stores/settings.svelte';
   import { t } from '../i18n/index.svelte';
+  import { ui } from '../stores/ui.svelte';
+  import { api } from '../api';
+
+  // A question (file already exists, password) needs more room than the
+  // progress bar: grow while it is open, then shrink back.
+  const asking = $derived(!!jobs.pendingConflict || !!ui.passwordDialog || !!ui.confirmDialog);
+  $effect(() => {
+    void api.window.fitStandalone(asking);
+  });
 </script>
 
 <div class="standalone" data-tauri-drag-region>

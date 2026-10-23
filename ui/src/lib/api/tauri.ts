@@ -31,6 +31,7 @@ export function createTauriBackend(): Backend {
 
   return {
     isMock: false,
+    windowLabel: win.label,
 
     openArchive: (path, password) => call('openArchive', { path, password: password ?? null }),
     closeArchive: (id) => call('closeArchive', { id }),
@@ -55,6 +56,7 @@ export function createTauriBackend(): Backend {
         throw toAzError(e);
       }
     },
+    dragOut: (id, paths) => call('dragOut', { id, paths }),
     smartDestination: (id, parent) => call('smartDestination', { id, parent }),
     testArchive: (id) => call('testArchive', { id }),
     createArchive: (options) => call('createArchive', { options }),
@@ -78,6 +80,7 @@ export function createTauriBackend(): Backend {
     clearRecent: () => call('clearRecent'),
     revealPath: (path) => call('revealPath', { path }),
     openPath: (path) => call('openPath', { path }),
+    showFolder: (path) => call('showFolder', { path }),
     shellIntegration: () => call('shellIntegration'),
     setShellIntegration: (contextMenu, associations) =>
       call('setShellIntegration', { contextMenu, associations }),
@@ -120,6 +123,16 @@ export function createTauriBackend(): Backend {
       onResized: (h) => win.onResized(() => h()),
       async setCompact(compact) {
         try {
+          // The small Explorer-job windows are created small; "not compact" means
+          // they must show something bigger (a result list, an error).
+          if (win.label.startsWith('mini-')) {
+            if (!compact) {
+              await win.setResizable(true);
+              await win.setSize(new LogicalSize(760, 560));
+              await win.center();
+            }
+            return;
+          }
           if (compact) {
             const size = await win.innerSize();
             const scale = await win.scaleFactor();
@@ -132,6 +145,13 @@ export function createTauriBackend(): Backend {
           }
         } catch {
           /* window permission not granted: keep the full window */
+        }
+      },
+      async fitStandalone(tall) {
+        try {
+          await win.setSize(new LogicalSize(tall ? 480 : 440, tall ? 450 : 210));
+        } catch {
+          /* keep the size */
         }
       },
       async setTheme(theme) {

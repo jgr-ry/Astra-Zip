@@ -75,8 +75,7 @@
               onclick={() => {
                 const p = err.path;
                 archive.error = null;
-                ui.showTool('repair');
-                window.dispatchEvent(new CustomEvent('astra:repair-path', { detail: p }));
+                ui.repair(p);
               }}>{t('errors.repairOffer')}</button
             >
           {:else if err.error.kind === 'passwordRequired' || err.error.kind === 'wrongPassword'}

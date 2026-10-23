@@ -151,6 +151,11 @@ pub async fn update_check(app: AppHandle) -> Result<Option<Available>, String> {
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
     let _busy = BUSY.try_lock().map_err(|_| "busy".to_string())?;
+    // The installer closes the app at once: a running extraction or edit
+    // would be cut off and leave half-written files behind.
+    if app.state::<crate::AppState>().jobs.any_running() {
+        return Err("jobsRunning".into());
+    }
     let mut update = FOUND.lock().clone().ok_or_else(|| "noUpdate".to_string())?;
     INSTALLING.store(true, Ordering::Relaxed);
     let _done = Installing;

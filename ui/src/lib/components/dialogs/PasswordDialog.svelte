@@ -7,6 +7,7 @@
   import { t } from '../../i18n/index.svelte';
   import { toAzError } from '../../api';
   import { passwords } from '../../stores/passwords.svelte';
+  import { errorMessage } from '../../stores/actions';
 
   const p = $derived(ui.passwordDialog!);
   let value = $state('');
@@ -15,6 +16,8 @@
   let shake = $state(0);
   let busy = $state(false);
   let remember = $state(false);
+  /** A failure that isn't about the password (damaged archive, disk error…). */
+  let problem = $state<string | null>(null);
 
   // demo hook: show the wrong-password state straight away
   $effect(() => {
@@ -33,9 +36,15 @@
       p.resolve(true);
     } catch (e) {
       const err = toAzError(e);
-      wrong = true;
       shake++;
-      if (err.kind !== 'wrongPassword' && err.kind !== 'passwordRequired') wrong = false;
+      if (err.kind === 'wrongPassword' || err.kind === 'passwordRequired') {
+        wrong = true;
+        problem = null;
+      } else {
+        // The password may well be right: say what really went wrong.
+        wrong = false;
+        problem = err.message ? `${errorMessage(err)}: ${err.message}` : errorMessage(err);
+      }
     } finally {
       busy = false;
     }
@@ -65,9 +74,12 @@
         invalid={wrong}
         autofocus
         autocomplete="current-password"
-        oninput={() => (wrong = false)}
+        oninput={() => {
+          wrong = false;
+          problem = null;
+        }}
       />
-      <div class="msg" aria-live="assertive">{wrong ? t('password.wrong') : ''}</div>
+      <div class="msg" aria-live="assertive">{wrong ? t('password.wrong') : (problem ?? '')}</div>
       <div class="checks">
         <Checkbox bind:checked={reveal}>{t('password.show')}</Checkbox>
         {#if passwords.supported}

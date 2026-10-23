@@ -8,7 +8,9 @@ JS side. Errors are rejected promises carrying `AzError`.
 type AzError = { kind: ErrorKind; message: string };
 type ErrorKind =
   | "io" | "passwordRequired" | "wrongPassword" | "corrupt" | "unsupported"
-  | "notAnArchive" | "cancelled" | "unsafePath" | "other";
+  | "notAnArchive" | "cancelled" | "unsafePath" | "busy" | "other";
+// "busy": another task still holds the archive; quick commands (preview,
+// drag, destinations, password) give up after ~¼ s instead of freezing.
 
 type Format = "zip" | "sevenZ" | "rar" | "tar" | "tarGz" | "tarXz" | "tarBz2" | "tarZst" | "gz" | "xz" | "bz2" | "zst"
   // read-only, as in WinRAR:
@@ -123,7 +125,8 @@ interface StartupRequest {
 | `folderDestination` | `{ path }` | `string` — the folder named after the archive, next to it |
 | `scanArchive` | `{ id }` | `jobId` — extracts to temp and scans with Microsoft Defender; result `ScanReport` |
 | `findInArchives` | `{ root, pattern, recursive }` | `jobId` — search names inside every archive under a folder; result `FindReport` |
-| `extractToTemp` | `{ id, paths: string[] }` | `string[]` — temp copies of entries, for drag-out (`startDrag` from `@crabnebula/tauri-plugin-drag`) or opening a nested archive with `openArchive` |
+| `extractToTemp` | `{ id, paths: string[] }` | `string[]` — temp copies of entries, for opening a nested archive with `openArchive` (and drag-out where `dragOut` is unsupported) |
+| `dragOut` | `{ id, paths: string[] }` | `boolean` (dropped) — Windows: starts the OLE drag at once; the files are extracted at the drop by a job announced with `app://drag-job` (`{ jobId, name }`, sent to the calling window). Rejects `passwordRequired` (ask first, then drag again) or `unsupported` (other systems: `extractToTemp` + `startDrag`) |
 | `writeTextFile` | `{ path, contents }` | — (save a listing report) |
 | `savedPasswords` | — | `{ supported: boolean, passwords: string[] }` (Windows Credential Manager) |
 | `setSavedPasswords` | `{ passwords: string[] }` | same |
@@ -149,6 +152,7 @@ interface StartupRequest {
 | `clearRecent` | — | — |
 | `revealPath` | `{ path }` | — (shows it in Explorer/Finder) |
 | `openPath` | `{ path }` | — |
+| `showFolder` | `{ path }` | — — brings up the Explorer window that already shows the folder, or selects it in the window showing its parent; opens a new window only if none |
 | `shellIntegration` | — | `{ supported, contextMenu, associations: Format[], defaults: Format[] }` — `defaults`: what Windows really opens with Astra Zip |
 | `setShellIntegration` | `{ contextMenu, associations }` | same |
 | `makeDefaultApp` | — | `{ status, openedSettings }` — registers every archive format (not ISO); opens Windows' Settings when it must be confirmed there |
@@ -185,3 +189,8 @@ interface TestReport { ok: number; bytes: number; failed: { path: string; error:
 interface CreateReport { output: string; volumes: string[]; files: number; inputBytes: number; outputBytes: number; elapsedMs: number }
 interface RepairReport { recovered: number; damaged: string[]; usedCentralDirectory: boolean; output: string }
 ```
+
+## Windows
+
+- `main`: the app window, created on demand (`"create": false`); an app launched only for an Explorer job never creates it.
+- `mini-N`: a small window (440×210) for one Explorer job (`extractHere`, `extractSmart`, `extractFolder`, `compressTo`). `startupRequest` returns that window's own job. `app://open` goes only to `main`; `job://*` events reach every window (each tracks its own ids). The UI knows which it is from `windowLabel`.

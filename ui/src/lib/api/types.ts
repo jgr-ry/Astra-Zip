@@ -9,6 +9,7 @@ export type ErrorKind =
   | 'notAnArchive'
   | 'cancelled'
   | 'unsafePath'
+  | 'busy'
   | 'other';
 
 export interface AzError {
@@ -393,6 +394,8 @@ export interface EventMap {
   'app://drag-leave': Record<string, never>;
   'app://update-progress': UpdateProgress;
   'app://update-available': UpdateAvailableEvent;
+  /** A drag-out was dropped: its files are being extracted by this job. */
+  'app://drag-job': { jobId: number; name: string };
 }
 export type EventName = keyof EventMap;
 export type Unlisten = () => void;
@@ -409,6 +412,8 @@ export interface PickOptions {
 /** Everything the UI needs from the host. Implemented by tauri.ts and mock.ts. */
 export interface Backend {
   readonly isMock: boolean;
+  /** This window's label: "main", or "mini-N" for a small Explorer-job window. */
+  readonly windowLabel: string;
 
   openArchive(path: string, password?: string): Promise<OpenedArchive>;
   closeArchive(id: number): Promise<void>;
@@ -433,6 +438,13 @@ export interface Backend {
   trySavedPasswords(id: number): Promise<OpenedArchive | null>;
   /** OS drag of files out of the window (tauri-plugin-drag). `icon` is a PNG path or data URL. */
   startDrag(paths: string[], icon: string): Promise<void>;
+  /**
+   * Drags archive entries out (Windows): the drag starts at once and the files
+   * are extracted when dropped. Rejects with `unsupported` where that isn't
+   * available (then extract first and use startDrag) and with
+   * `passwordRequired` when the password must be asked before dragging.
+   */
+  dragOut(id: number, paths: string[]): Promise<boolean>;
   smartDestination(id: number, parent: string): Promise<string>;
   testArchive(id: number): Promise<number>;
   createArchive(options: CreateOptions): Promise<number>;
@@ -455,6 +467,8 @@ export interface Backend {
   clearRecent(): Promise<void>;
   revealPath(path: string): Promise<void>;
   openPath(path: string): Promise<void>;
+  /** Shows a folder, reusing the Explorer window that already has it (or its parent) open. */
+  showFolder(path: string): Promise<void>;
   shellIntegration(): Promise<ShellIntegration>;
   setShellIntegration(contextMenu: boolean, associations: Format[]): Promise<ShellIntegration>;
   makeDefaultApp(): Promise<MakeDefaultResult>;
@@ -481,6 +495,8 @@ export interface Backend {
     isMaximized(): Promise<boolean>;
     onResized(handler: () => void): Promise<Unlisten>;
     setCompact(compact: boolean): Promise<void>;
+    /** Small job window: grow while a question (conflict, password) needs room. */
+    fitStandalone(tall: boolean): Promise<void>;
     setTheme(theme: 'light' | 'dark' | null): Promise<void>;
   };
 }
