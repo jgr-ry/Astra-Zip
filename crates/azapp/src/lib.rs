@@ -77,7 +77,11 @@ impl Opened {
     /// For quick commands (preview, drag, destinations): gives up after a
     /// moment instead of freezing until a long job ends.
     fn now(&self) -> CmdResult<parking_lot::MappedMutexGuard<'_, Archive>> {
-        let g = self.archive.try_lock_for(Duration::from_millis(250)).ok_or(Error::Busy)?;
+        self.within(Duration::from_millis(250))
+    }
+
+    fn within(&self, wait: Duration) -> CmdResult<parking_lot::MappedMutexGuard<'_, Archive>> {
+        let g = self.archive.try_lock_for(wait).ok_or(Error::Busy)?;
         parking_lot::MutexGuard::try_map(g, Option::as_mut).map_err(|_| Error::Busy)
     }
 }
@@ -100,9 +104,12 @@ pub struct AppState {
     /// Small job windows ("mini-N"): their request, and whether fetched.
     minis: Mutex<HashMap<String, (StartupRequest, bool)>>,
     next_mini: AtomicU32,
-    pending_mini: Mutex<Option<StartupRequest>>,
-    /// Serialises creating the main window.
+    /// Serialises creating the main window, and the small ones.
     main_window: Mutex<()>,
+    mini_lock: Mutex<()>,
+    /// Windows being opened for another launch: the app must not quit
+    /// meanwhile (e.g. the last small window closing just then).
+    opening: AtomicU32,
     settings: Mutex<Settings>,
     mica: Mutex<bool>,
     /// The version whose "what's new" hasn't been seen yet.
@@ -290,18 +297,39 @@ async fn native_drag(app: AppHandle, label: String, jobs: Arc<Jobs>, o: Arc<Open
             let outcome = Arc::new(AtomicU8::new(0));
             let (o, items, flag) = (Arc::clone(&o), items.clone(), Arc::clone(&outcome));
             let job = jobs::spawn(&app, &jobs, move |ctx| {
+                // However the job ends (error, panic), the waiting drop must learn it.
+                struct Ended(Arc<AtomicU8>);
+                impl Drop for Ended {
+                    fn drop(&mut self) {
+                        let _ = self.0.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+                    }
+                }
+                let ended = Ended(flag);
                 let r = (|| {
-                    let mut a = o.wait()?;
+                    // The UI thread waits for this: never queue behind a long job.
+                    let mut a = o.within(Duration::from_secs(3))?;
                     for (path, dir) in &items {
                         extras::extract_into(&mut a, std::slice::from_ref(path), dir, &ctx.progress)?;
                     }
                     Ok(())
                 })();
-                flag.store(if r.is_ok() { 1 } else { 2 }, Ordering::Release);
+                if r.is_ok() {
+                    ended.0.store(1, Ordering::Release);
+                }
                 r
             });
             let _ = app.emit_to(label.as_str(), "app://drag-job", json!({ "jobId": job, "name": name }));
-            outcome
+            let progress = jobs.progress(job);
+            let (app, jobs, label) = (app.clone(), Arc::clone(&jobs), label.clone());
+            dragout::Dropping {
+                done: outcome,
+                tick: Box::new(move || {
+                    if let Some(p) = &progress {
+                        let _ = app.emit_to(label.as_str(), "job://progress", json!({ "jobId": job, "progress": p.snapshot() }));
+                    }
+                }),
+                cancel: Box::new(move || jobs.cancel(job)),
+            }
         };
         let _ = tx.send(dragout::run(plan, extract));
     })
@@ -701,14 +729,28 @@ async fn path_info(paths: Vec<String>) -> Vec<PathInfo> {
 /// the main one; anything else goes to the main window (created if needed).
 /// Selecting 20 files launches 20 processes: requests arriving together are
 /// merged into one job.
+///
+/// This runs inside the event loop, where creating a window could deadlock:
+/// the work happens on a helper thread, and the app won't quit meanwhile.
 fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
     let req = startup::parse(&argv, Some(Path::new(&cwd)));
+    app.state::<AppState>().opening.fetch_add(1, Ordering::AcqRel);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        deliver(&app, req);
+        app.state::<AppState>().opening.fetch_sub(1, Ordering::AcqRel);
+    });
+}
+
+fn deliver(app: &AppHandle, req: StartupRequest) {
     if req.action == startup::Action::None {
         focus(app);
         return;
     }
     let state = app.state::<AppState>();
     if req.standalone {
+        // One at a time, so a burst ends up in one window.
+        let _one = state.mini_lock.lock();
         // A small window that hasn't fetched its job yet takes this one too.
         {
             let mut m = state.minis.lock();
@@ -717,16 +759,7 @@ fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
                 return;
             }
         }
-        if queue(&state.pending_mini, req) {
-            let app = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(900));
-                let req = app.state::<AppState>().pending_mini.lock().take();
-                if let Some(req) = req {
-                    open_mini(&app, req);
-                }
-            });
-        }
+        open_mini(app, req);
         return;
     }
     let has_main = app.get_webview_window("main").is_some();
@@ -742,15 +775,17 @@ fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
         }
     }
     if queue(&state.pending, req) {
-        let app = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(900));
-            let req = app.state::<AppState>().pending.lock().take();
-            if let Some(req) = req {
+        std::thread::sleep(Duration::from_millis(900));
+        let req = state.pending.lock().take();
+        if let Some(req) = req {
+            if app.get_webview_window("main").is_some() {
                 let _ = app.emit_to("main", "app://open", req);
+            } else {
+                // Closed meanwhile: the next main window gets it.
+                startup::merge(&mut state.startup.lock().0, req);
             }
-            focus(&app);
-        });
+        }
+        focus(app);
     }
 }
 
@@ -850,9 +885,12 @@ pub fn run() {
         shell::migrate_installer_associations();
         let mut prefs = settings::load();
         let st = shell::status();
+        // Nothing registered and no saved choice: an older uninstaller ran
+        // first (manual upgrade), so the registry tells nothing; defaults.
+        let nothing = !st.context_menu && st.associations.is_empty();
         let (menu, formats) = match (prefs.shell_menu, prefs.shell_formats.clone()) {
             (Some(m), Some(f)) => (m, f),
-            _ if settings::fresh_install() || !prefs.setup_done => (true, shell::DEFAULT_SET.to_vec()),
+            _ if settings::fresh_install() || !prefs.setup_done || nothing => (true, shell::DEFAULT_SET.to_vec()),
             _ => (st.context_menu, st.associations.clone()),
         };
         if let Ok(now) = shell::set(menu, &formats, &prefs) {
@@ -884,8 +922,9 @@ pub fn run() {
             pending: Mutex::new(None),
             minis: Mutex::new(HashMap::new()),
             next_mini: AtomicU32::new(0),
-            pending_mini: Mutex::new(None),
             main_window: Mutex::new(()),
+            mini_lock: Mutex::new(()),
+            opening: AtomicU32::new(0),
             settings: Mutex::new(settings::load()),
             mica: Mutex::new(false),
             whats_new: Mutex::new(whats_new),
@@ -975,6 +1014,14 @@ pub fn run() {
             updates::whats_new,
             updates::whats_new_seen,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Astra Zip");
+        .build(tauri::generate_context!())
+        .expect("error while running Astra Zip")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+                // The last window closed while another launch is opening one.
+                if app.state::<AppState>().opening.load(Ordering::Acquire) > 0 {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

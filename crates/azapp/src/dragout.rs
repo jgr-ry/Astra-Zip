@@ -67,7 +67,7 @@ mod tests {
 }
 
 #[cfg(windows)]
-pub use win::run;
+pub use win::{run, Dropping};
 
 #[cfg(windows)]
 mod win {
@@ -104,6 +104,7 @@ mod win {
                 Threading::GetCurrentProcessId,
             },
             UI::{
+                Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
                 Shell::{CLSID_DragDropHelper, IDragSourceHelper, SHCreateDataObject, SHCreateStdEnumFmtEtc, DROPFILES, SHDRAGIMAGE},
                 WindowsAndMessaging::{
                     DispatchMessageW, GetCursorPos, GetWindowThreadProcessId, MsgWaitForMultipleObjects, PeekMessageW, TranslateMessage, WindowFromPoint, MSG, PM_REMOVE,
@@ -118,10 +119,20 @@ mod win {
     /// 0 = running, 1 = done, 2 = failed.
     pub type Outcome = Arc<AtomicU8>;
 
+    /// An extraction started at the drop.
+    pub struct Dropping {
+        pub done: Outcome,
+        /// Called while waiting: reports progress (events sent from other
+        /// threads wait until the drag ends, so the UI thread sends them).
+        pub tick: Box<dyn Fn()>,
+        /// Esc pressed while extracting.
+        pub cancel: Box<dyn Fn()>,
+    }
+
     /// Runs the drag on the UI thread (it is modal, like every OLE drag).
-    /// `extract` is called once, at the drop, and must start the extraction
-    /// and return its outcome flag; the drop completes when it is set.
-    pub fn run(plan: Plan, extract: impl Fn() -> Outcome + 'static) -> std::result::Result<bool, String> {
+    /// `extract` is called once, at the drop, and must start the extraction;
+    /// the drop completes when its outcome is set.
+    pub fn run(plan: Plan, extract: impl Fn() -> Dropping + 'static) -> std::result::Result<bool, String> {
         unsafe {
             let _ = OleInitialize(None);
         }
@@ -137,7 +148,7 @@ mod win {
     struct Source {
         /// What the target under the pointer last said it would do.
         effect: Cell<DROPEFFECT>,
-        extract: Box<dyn Fn() -> Outcome>,
+        extract: Box<dyn Fn() -> Dropping>,
         dropped: Cell<bool>,
     }
 
@@ -154,12 +165,22 @@ mod win {
                 return DRAGDROP_S_CANCEL;
             }
             self.dropped.set(true);
-            let outcome = (self.extract)();
+            let d = (self.extract)();
             // Keep the window (and its progress HUD) alive while extracting.
-            while outcome.load(Ordering::Acquire) == 0 {
-                pump(Duration::from_millis(50));
+            // Esc cancels; the short sleep keeps a repaint storm from
+            // spinning the CPU.
+            let mut cancelled = false;
+            while d.done.load(Ordering::Acquire) == 0 {
+                (d.tick)();
+                if !cancelled && unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } as u16 & 0x8000 != 0 {
+                    (d.cancel)();
+                    cancelled = true;
+                }
+                pump(Duration::from_millis(30));
+                std::thread::sleep(Duration::from_millis(15));
             }
-            if outcome.load(Ordering::Acquire) == 1 {
+            (d.tick)();
+            if d.done.load(Ordering::Acquire) == 1 {
                 DRAGDROP_S_DROP
             } else {
                 DRAGDROP_S_CANCEL

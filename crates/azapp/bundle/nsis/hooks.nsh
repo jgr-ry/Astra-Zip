@@ -9,11 +9,11 @@
 
 !macro AstraZipMoveMenuDll
   Delete "$INSTDIR\azshell-old-*.dll"
-  IfFileExists "$INSTDIR\azshell.dll" 0 +5
+  ${If} ${FileExists} "$INSTDIR\azshell.dll"
     System::Call 'kernel32::GetTickCount() i .r9'
     Rename "$INSTDIR\azshell.dll" "$INSTDIR\azshell-old-$9.dll"
     Delete "$INSTDIR\azshell-old-$9.dll"
-    Nop
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
@@ -25,8 +25,7 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; An update uninstalls the old version first: keep the menu and the
-  ; associations then, the new version refreshes them.
+  ; (Updates don't run the uninstaller; the guard is only a safety net.)
   ${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\astra-zip.exe" --unregister'
   ${EndIf}

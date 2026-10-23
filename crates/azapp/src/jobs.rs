@@ -33,6 +33,12 @@ struct Running {
 }
 
 impl Jobs {
+    /// The live progress of a running job.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn progress(&self, id: u32) -> Option<Progress> {
+        self.running.lock().get(&id).map(|r| r.progress.clone())
+    }
+
     /// Whether any job is still running (an update must not cut one short).
     pub fn any_running(&self) -> bool {
         !self.running.lock().is_empty()
