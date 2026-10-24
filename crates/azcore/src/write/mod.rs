@@ -99,6 +99,10 @@ pub struct CreateOptions {
     pub smart_store: bool,
     /// Delete the sources after the archive was written and verified.
     pub delete_sources: bool,
+    /// ZIP: move the files into the archive, deleting each original as soon
+    /// as its copy is safely in (no room needed for both; can continue
+    /// after a crash).
+    pub move_files: bool,
     /// Put everything inside this folder in the archive.
     pub root_folder: Option<String>,
     /// Replace `output` if it exists (otherwise a free name is chosen).
@@ -127,6 +131,7 @@ impl Default for CreateOptions {
             exclude: Vec::new(),
             smart_store: true,
             delete_sources: false,
+            move_files: false,
             root_folder: None,
             overwrite: false,
             sfx: false,
@@ -145,6 +150,9 @@ pub struct CreateReport {
     pub input_bytes: u64,
     pub output_bytes: u64,
     pub elapsed_ms: u64,
+    /// Originals deleted because they were moved into the archive.
+    pub moved_files: u64,
+    pub warnings: Vec<String>,
 }
 
 /// A good default name next to the first source: "Photos.zip", "Archive.7z".
@@ -200,6 +208,9 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     if opts.sources.is_empty() {
         return Err(Error::Other("nothing to compress".into()));
     }
+    if opts.move_files && opts.format != Format::Zip {
+        return Err(Error::Unsupported(format!("moving files into a {} archive (use ZIP)", opts.format.label())));
+    }
     let stub = if opts.sfx { Some(sfx_stub(opts)?) } else { None };
     let opts = &if opts.sfx { CreateOptions { output: opts.output.with_extension("exe"), volume_size: None, ..opts.clone() } } else { opts.clone() };
     // Compressing a file onto itself would destroy it.
@@ -220,6 +231,9 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     }
     progress.set_totals(collected.bytes, collected.files);
     progress.set_phase("compress");
+    if opts.move_files {
+        return moving::create_moving(opts, &output, collected, stub.as_deref(), crate::read::threads(opts.threads), progress);
+    }
     // What "delete the originals" may delete: exactly what went into the archive.
     let added_files: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.path.clone()).collect() } else { Vec::new() };
     let added_dirs: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.dir_path.clone()).collect() } else { Vec::new() };
@@ -291,5 +305,5 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
         }
     }
     let first = volumes[0].clone();
-    Ok(CreateReport { output: first, volumes, files, input_bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms })
+    Ok(CreateReport { output: first, volumes, files, input_bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms, moved_files: 0, warnings: Vec::new() })
 }

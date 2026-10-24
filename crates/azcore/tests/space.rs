@@ -168,7 +168,7 @@ fn pause_and_continue(format: Format, truncate: bool) {
         let p = progress.clone();
         std::thread::spawn(move || {
             while p.snapshot().files_done < 15 {
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                std::thread::yield_now();
             }
             p.cancel();
         })
@@ -318,7 +318,7 @@ fn normal_job_continues() {
     let p = progress.clone();
     let w = std::thread::spawn(move || {
         while p.snapshot().files_done < 10 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::yield_now();
         }
         p.cancel();
     });

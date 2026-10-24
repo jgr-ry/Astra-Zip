@@ -70,10 +70,30 @@ pub struct Item {
 }
 
 enum Prepared {
-    Ready(Header, Vec<u8>),
+    Ready(Header, Vec<u8>, Option<Origin>),
     Stream(Item),
     Raw(Arc<Source>, Box<CdEntry>, String),
 }
+
+/// The file an entry was made from, as it was when read.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: i64,
+}
+
+impl Item {
+    fn origin(&self) -> Option<Origin> {
+        match &self.data {
+            ItemData::File(p) => Some(Origin { path: p.clone(), size: self.size, mtime: self.mtime }),
+            _ => None,
+        }
+    }
+}
+
+/// Called after each entry is written, with the file it came from.
+pub type AfterEntry<'a, W> = dyn FnMut(&mut ZipOut<W>, Option<&Origin>) -> Result<()> + 'a;
 
 fn base_header(item: &Item, is_dir: bool) -> Header {
     let mut name = item.name.clone();
@@ -165,12 +185,12 @@ fn prepare_small(item: &Item, path: &PathBuf, opts: &ZipOptions, progress: &Prog
     }
     h.csize = payload.len() as u64;
     progress.file_done();
-    Ok(Prepared::Ready(h, payload))
+    Ok(Prepared::Ready(h, payload, item.origin()))
 }
 
 fn prepare(item: Item, opts: &ZipOptions, progress: &Progress) -> Result<Prepared> {
     Ok(match &item.data {
-        ItemData::Dir => Prepared::Ready(base_header(&item, true), Vec::new()),
+        ItemData::Dir => Prepared::Ready(base_header(&item, true), Vec::new(), None),
         ItemData::File(path) if item.size <= IN_MEMORY => prepare_small(&item, &path.clone(), opts, progress)?,
         ItemData::File(_) => Prepared::Stream(item),
         ItemData::Raw(..) => match item.data {
@@ -292,6 +312,14 @@ fn write_stream<W: Write + Seek>(out: &mut ZipOut<W>, item: &Item, opts: &ZipOpt
 
 /// Writes `items` as a ZIP into `w`.
 pub fn write_zip<W: Write + Seek + Send>(w: W, items: Vec<Item>, opts: &ZipOptions, progress: &Progress) -> Result<W> {
+    let mut out = ZipOut::new(w)?;
+    write_items(&mut out, items, opts, progress, None)?;
+    Ok(out.finish(opts.comment.as_bytes())?)
+}
+
+/// Writes `items` into `out` (without the central directory), calling
+/// `after` once each entry is in.
+pub fn write_items<W: Write + Seek + Send>(out: &mut ZipOut<W>, items: Vec<Item>, opts: &ZipOptions, progress: &Progress, mut after: Option<&mut AfterEntry<'_, W>>) -> Result<()> {
     // Split into windows, in order.
     let mut windows: Vec<Vec<Item>> = Vec::new();
     let (mut cur, mut cur_bytes) = (Vec::new(), 0u64);
@@ -311,7 +339,6 @@ pub fn write_zip<W: Write + Seek + Send>(w: W, items: Vec<Item>, opts: &ZipOptio
 
     let threads = crate::read::threads(opts.threads);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| Error::Other(e.to_string()))?;
-    let mut out = ZipOut::new(w)?;
     let (tx, rx) = mpsc::sync_channel::<Result<Vec<Prepared>>>(1);
 
     std::thread::scope(|scope| -> Result<()> {
@@ -343,15 +370,24 @@ pub fn write_zip<W: Write + Seek + Send>(w: W, items: Vec<Item>, opts: &ZipOptio
                     break;
                 }
                 let r = match p {
-                    Prepared::Ready(h, data) => out.add_bytes(h, &data).map_err(Error::from_io),
-                    Prepared::Stream(item) => pool.install(|| write_stream(&mut out, &item, opts, progress)),
+                    Prepared::Ready(h, data, origin) => out.add_bytes(h, &data).map_err(Error::from_io).and_then(|_| match after.as_mut() {
+                        Some(f) => f(out, origin.as_ref()),
+                        None => Ok(()),
+                    }),
+                    Prepared::Stream(item) => pool.install(|| write_stream(out, &item, opts, progress)).and_then(|_| match after.as_mut() {
+                        Some(f) => f(out, item.origin().as_ref()),
+                        None => Ok(()),
+                    }),
                     Prepared::Raw(src, e, name) => {
                         let original = e.name_lossy();
                         let rename = (original.trim_end_matches('/') != name).then(|| if e.h.name.ends_with(b"/") { format!("{name}/") } else { name.clone() });
-                        let r = raw::copy_entry(&mut out, &src, &e, rename.as_deref());
+                        let r = raw::copy_entry(out, &src, &e, rename.as_deref());
                         progress.add_bytes(e.h.usize);
                         progress.file_done();
-                        r
+                        r.and_then(|_| match after.as_mut() {
+                            Some(f) => f(out, None),
+                            None => Ok(()),
+                        })
                     }
                 };
                 if let Err(e) = r {
@@ -371,5 +407,5 @@ pub fn write_zip<W: Write + Seek + Send>(w: W, items: Vec<Item>, opts: &ZipOptio
     if progress.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    Ok(out.finish(opts.comment.as_bytes())?)
+    Ok(())
 }

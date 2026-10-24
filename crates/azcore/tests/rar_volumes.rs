@@ -153,7 +153,7 @@ fn noise(n: usize, seed: u32) -> Vec<u8> {
 }
 
 fn files() -> Vec<(String, Vec<u8>)> {
-    (0..12).map(|i| (format!("Juego/datos/pieza{i:02}.dat"), noise(40_000 + i * 3_000, i as u32 + 1))).collect()
+    (0..12).map(|i| (format!("Juego/datos/pieza{i:02}.dat"), noise(400_000 + i * 30_000, i as u32 + 1))).collect()
 }
 
 fn check(dest: &Path, files: &[(String, Vec<u8>)]) {
@@ -170,7 +170,7 @@ fn unrar_reads_our_volumes() {
     for split in [false, true] {
         let sub = dir.path().join(format!("s{split}"));
         fs::create_dir_all(&sub).unwrap();
-        let vols = write_set(&sub, "Juego", &files, 150_000, split);
+        let vols = write_set(&sub, "Juego", &files, 1_500_000, split);
         assert!(vols.len() >= 3, "{}", vols.len());
         let mut a = Archive::open(&vols[0], None).unwrap();
         assert_eq!(a.entries().iter().filter(|e| !e.is_dir).count(), files.len());
@@ -189,7 +189,7 @@ fn volumes_go_as_they_are_used_up() {
     for split in [false, true] {
         let sub = dir.path().join(format!("s{split}"));
         fs::create_dir_all(&sub).unwrap();
-        let vols = write_set(&sub, "Juego", &files, 150_000, split);
+        let vols = write_set(&sub, "Juego", &files, 1_500_000, split);
         let dest = sub.join("out");
         let mut a = Archive::open(&vols[0], None).unwrap();
         let r = a.extract(&ExtractOptions { dest: dest.clone(), save_space: true, overwrite: Overwrite::Rename, ..Default::default() }, None, &Progress::new()).unwrap();
@@ -208,15 +208,14 @@ fn paused_rar_set_continues_from_its_remaining_parts() {
     for split in [false, true] {
         let sub = dir.path().join(format!("s{split}"));
         fs::create_dir_all(&sub).unwrap();
-        let vols = write_set(&sub, "Juego", &files, 120_000, split);
+        let vols = write_set(&sub, "Juego", &files, 1_200_000, split);
         let dest = sub.join("out");
         let progress = Progress::new();
         let p = progress.clone();
-        let first = vols[0].clone();
         let w = std::thread::spawn(move || {
-            // Wait until the first part is gone, then pause.
-            while first.exists() {
-                std::thread::sleep(std::time::Duration::from_millis(1));
+            // Pause about halfway (UnRAR checks between files).
+            while p.snapshot().files_done < 6 {
+                std::thread::yield_now();
             }
             p.cancel();
         });

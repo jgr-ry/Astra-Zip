@@ -72,6 +72,19 @@ impl Header {
 struct Record {
     h: Header,
     offset: u64,
+    /// Where the entry's data starts and the CRC-32 of the bytes written
+    /// there (compressed, encrypted: as on disk), to check them read back.
+    data_start: u64,
+    raw_crc: u32,
+}
+
+/// An entry as written, for the journal of a "move into the archive" job.
+#[derive(Debug, Clone)]
+pub struct Written {
+    pub h: Header,
+    pub offset: u64,
+    pub data_start: u64,
+    pub raw_crc: u32,
 }
 
 /// A ZIP being written: local headers and data go out as entries arrive,
@@ -80,6 +93,8 @@ pub struct ZipOut<W: Write + Seek> {
     w: W,
     pos: u64,
     records: Vec<Record>,
+    /// CRC of the data of the entry being streamed.
+    raw: Option<crc32fast::Hasher>,
 }
 
 /// Where a local header's size fields are, to patch them after streaming.
@@ -92,7 +107,23 @@ pub struct Pending {
 impl<W: Write + Seek> ZipOut<W> {
     pub fn new(mut w: W) -> io::Result<Self> {
         let pos = w.stream_position()?;
-        Ok(ZipOut { w, pos, records: Vec::new() })
+        Ok(ZipOut { w, pos, records: Vec::new(), raw: None })
+    }
+
+    /// Continues a ZIP whose entries up to `pos` are already written
+    /// (`w` must be positioned at `pos`).
+    pub fn resume(w: W, pos: u64, entries: Vec<(Header, u64)>) -> Self {
+        let records = entries.into_iter().map(|(h, offset)| Record { h, offset, data_start: 0, raw_crc: 0 }).collect();
+        ZipOut { w, pos, records, raw: None }
+    }
+
+    pub fn writer_mut(&mut self) -> &mut W {
+        &mut self.w
+    }
+
+    /// The entries written from the `from`-th on.
+    pub fn written_since(&self, from: usize) -> Vec<Written> {
+        self.records[from.min(self.records.len())..].iter().map(|r| Written { h: r.h.clone(), offset: r.offset, data_start: r.data_start, raw_crc: r.raw_crc }).collect()
     }
 
     pub fn position(&self) -> u64 {
@@ -154,7 +185,10 @@ impl<W: Write + Seek> ZipOut<W> {
     pub fn add(&mut self, h: Header, data: &mut dyn io::Read) -> io::Result<()> {
         let offset = self.pos;
         let zip64 = self.local_header(&h, false)?;
-        let copied = crate::progress::copy_big(&mut io::Read::take(data, h.csize), &mut self.w)?;
+        let data_start = self.pos;
+        let mut hashing = Hashing { w: &mut self.w, crc: crc32fast::Hasher::new() };
+        let copied = crate::progress::copy_big(&mut io::Read::take(data, h.csize), &mut hashing)?;
+        let raw_crc = hashing.crc.finalize();
         self.pos += copied;
         if copied != h.csize {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "entry data ended early"));
@@ -162,7 +196,7 @@ impl<W: Write + Seek> ZipOut<W> {
         if h.flags & FLAG_DESCRIPTOR != 0 {
             self.descriptor(&h, zip64)?;
         }
-        self.records.push(Record { h, offset });
+        self.records.push(Record { h, offset, data_start, raw_crc });
         Ok(())
     }
 
@@ -193,11 +227,15 @@ impl<W: Write + Seek> ZipOut<W> {
         let header_offset = self.pos;
         // Reserve ZIP64 room when the result might not fit in 32 bits.
         let zip64 = self.local_header(&h, expected_size >= 0xFFFF_0000)?;
-        self.records.push(Record { h, offset: header_offset });
+        self.records.push(Record { h, offset: header_offset, data_start: self.pos, raw_crc: 0 });
+        self.raw = Some(crc32fast::Hasher::new());
         Ok(Pending { header_offset, zip64, index: self.records.len() - 1 })
     }
 
     pub fn stream_write(&mut self, data: &[u8]) -> io::Result<()> {
+        if let Some(h) = self.raw.as_mut() {
+            h.update(data);
+        }
         self.put(data)
     }
 
@@ -206,7 +244,9 @@ impl<W: Write + Seek> ZipOut<W> {
             return Err(io::Error::other("entry grew past 4 GiB without ZIP64 room"));
         }
         let end = self.pos;
+        let raw_crc = self.raw.take().map(|h| h.finalize()).unwrap_or(0);
         let rec = &mut self.records[p.index];
+        rec.raw_crc = raw_crc;
         rec.h.crc = crc;
         rec.h.csize = csize;
         rec.h.usize = usize;
@@ -306,6 +346,22 @@ impl<W: Write + Seek> ZipOut<W> {
         self.put(&b)?;
         self.w.flush()?;
         Ok(self.w)
+    }
+}
+
+struct Hashing<'a, W: Write> {
+    w: &'a mut W,
+    crc: crc32fast::Hasher,
+}
+
+impl<W: Write> Write for Hashing<'_, W> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let n = self.w.write(b)?;
+        self.crc.update(&b[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.w.flush()
     }
 }
 
