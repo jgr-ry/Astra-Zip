@@ -134,6 +134,10 @@ enum Cmd {
         /// Overwrite the archive if it exists
         #[arg(short = 'y', long)]
         yes: bool,
+        /// ZIP: move the files in (each original is deleted once it is safely
+        /// in the archive; no room needed for both; continues after a crash)
+        #[arg(long = "move")]
+        move_files: bool,
     },
     /// Extract: az x fotos.zip -o ~/Destino
     #[command(alias = "extract")]
@@ -153,6 +157,10 @@ enum Cmd {
         /// Ignore folders inside the archive
         #[arg(long)]
         flat: bool,
+        /// Use the archive up while extracting (no room needed for both;
+        /// the archive is deleted at the end; continues after a crash)
+        #[arg(long)]
+        save_space: bool,
     },
     /// List contents
     #[command(alias = "list")]
@@ -206,6 +214,16 @@ enum Cmd {
     Join { first: PathBuf },
     /// Measure compression speed on this machine
     Bench,
+    /// Interrupted jobs (crash, power cut, full disk, paused)
+    Jobs,
+    /// Continue an interrupted job (the only one, or by id)
+    Resume {
+        id: Option<String>,
+        #[arg(short, long)]
+        password: Option<String>,
+    },
+    /// Settle an interrupted job without continuing it (nothing is lost)
+    Discard { id: String },
 }
 
 fn parse_size(s: &str) -> Result<u64, String> {
@@ -295,9 +313,12 @@ fn open(path: &std::path::Path, password: Option<String>) -> Result<Archive, Err
 
 fn run(cli: Cli) -> Result<(), Error> {
     azcore::util::init();
+    if let Some(d) = azcore::journal::default_dir() {
+        azcore::journal::set_dir(d);
+    }
     let json = cli.json;
     match cli.cmd {
-        Cmd::A { archive, files, format, level, zstd, password, encrypt_names, no_solid, volume, exclude, recompress_media, comment, sfx, yes } => {
+        Cmd::A { archive, files, format, level, zstd, password, encrypt_names, no_solid, volume, exclude, recompress_media, comment, sfx, yes, move_files } => {
             let format = format.map(Format::from).or_else(|| Format::from_name(&archive.to_string_lossy())).unwrap_or(Format::Zip);
             let opts = CreateOptions {
                 output: archive,
@@ -315,9 +336,13 @@ fn run(cli: Cli) -> Result<(), Error> {
                 smart_store: !recompress_media,
                 overwrite: yes,
                 sfx,
+                move_files,
                 ..Default::default()
             };
             let r = with_progress(json, |p| azcore::create(&opts, p))?;
+            for w in &r.warnings {
+                eprintln!("warning: {w}");
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&r).unwrap());
             } else {
@@ -335,7 +360,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 }
             }
         }
-        Cmd::X { archive, paths, output, password, smart, overwrite, flat } => {
+        Cmd::X { archive, paths, output, password, smart, overwrite, flat, save_space } => {
             let mut a = open(&archive, password)?;
             let parent = archive.parent().filter(|p| !p.as_os_str().is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
             let dest = match (output, smart) {
@@ -356,6 +381,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Ow::Newer => Overwrite::Newer,
                 },
                 threads: cli.threads,
+                save_space,
                 ..Default::default()
             };
             let interactive = std::io::stdin().is_terminal();
@@ -382,6 +408,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 println!("{}", serde_json::to_string_pretty(&r).unwrap());
             } else {
                 println!("{} files, {} folders, {} → {}", r.files, r.dirs, human(r.bytes), r.dest.display());
+                if r.archive_removed {
+                    println!("the archive was used up and deleted ({} given back)", human(r.freed_bytes));
+                }
                 if r.skipped > 0 {
                     println!("{} skipped", r.skipped);
                 }
@@ -471,6 +500,32 @@ fn run(cli: Cli) -> Result<(), Error> {
             let out = with_progress(json, |p| azcore::volumes::join(&first, p))?;
             println!("{}", out.display());
         }
+        Cmd::Jobs => {
+            let list = azcore::journal::pending();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list).unwrap());
+            } else if list.is_empty() {
+                println!("no interrupted jobs");
+            } else {
+                for j in list {
+                    let pct = if j.bytes_total > 0 { j.bytes_done as f64 * 100.0 / j.bytes_total as f64 } else { 0.0 };
+                    println!("{}  {:<8} {:>5.1}%  {} → {}", j.id, j.kind, pct, j.archive.display(), j.target.display());
+                }
+            }
+        }
+        Cmd::Resume { id, password } => {
+            let id = match id {
+                Some(id) => id,
+                None => match azcore::journal::pending().as_slice() {
+                    [one] => one.id.clone(),
+                    [] => return Err(Error::Other("no interrupted jobs".into())),
+                    _ => return Err(Error::Other("several interrupted jobs: give the id (az jobs)".into())),
+                },
+            };
+            let r = with_progress(json, |p| azcore::resume::resume(&id, password.as_deref(), p))?;
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        }
+        Cmd::Discard { id } => azcore::resume::discard(&id)?,
         Cmd::Bench => {
             let r = with_progress(json, azcore::benchmark)?;
             if json {
@@ -497,6 +552,9 @@ fn main() -> ExitCode {
                 println!("{}", serde_json::to_string(&e).unwrap());
             } else {
                 eprintln!("az: {e}");
+                if matches!(e, Error::Paused) || e.is_disk_full() {
+                    eprintln!("az: the job was kept; continue it with `az resume`");
+                }
             }
             ExitCode::from(match e {
                 Error::Cancelled => 130,

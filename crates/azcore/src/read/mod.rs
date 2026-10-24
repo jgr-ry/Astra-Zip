@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub use plan::{plan, AskFn, Conflict, ConflictAnswer, ConflictChoice, Plan, Target};
+pub use consume::ConsumeMode;
 
 
 use crate::{
@@ -93,6 +94,34 @@ pub struct ExtractReport {
     pub archive_removed: bool,
     /// Disk space the archive gave back.
     pub freed_bytes: u64,
+}
+
+/// Room on the disk for an extraction, checked before it starts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceCheck {
+    /// Bytes the extraction writes.
+    pub needed: u64,
+    /// Free on the destination's disk (None: unknown).
+    pub free: Option<u64>,
+    pub archive_size: u64,
+    /// The destination is on the archive's disk (only then does saving space help).
+    pub same_disk: bool,
+    pub fs: crate::fsx::FsKind,
+    /// A file bigger than the destination's file system allows (FAT32).
+    pub too_large: Option<String>,
+    /// Saving space works here: how, and the most extra room it needs at once.
+    pub save_space: Option<SaveSpace>,
+    /// Why it doesn't, as a code: selection, otherDisk, readOnly, format,
+    /// solid, singleVolume, layout, noJournal.
+    pub save_space_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSpace {
+    pub mode: consume::ConsumeMode,
+    pub peak: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -272,6 +301,32 @@ impl Archive {
         };
         let setup = job::Setup { journal, releaser, done_files: 0, done_bytes: 0 };
         job::run(self.reader.as_mut(), &self.path, &plan, opts, progress, setup)
+    }
+
+    /// How much room an extraction needs and whether saving space is possible.
+    pub fn space_check(&self, opts: &ExtractOptions) -> SpaceCheck {
+        let probe = ExtractOptions { overwrite: Overwrite::Replace, save_space: false, ..opts.clone() };
+        let plan = plan::plan(self.reader.entries(), &probe, None).unwrap_or_default();
+        let needed = if plan.targets.iter().any(Option::is_some) { plan.bytes } else { self.entries().iter().filter(|e| !e.is_dir).map(|e| e.size).sum() };
+        let volumes = job::volume_lens(&self.volume_paths());
+        let fs = crate::fsx::fs_kind(&opts.dest);
+        let too_large = (fs == crate::fsx::FsKind::Fat32)
+            .then(|| plan.targets.iter().flatten().find(|t| !t.is_dir && t.size > crate::fsx::FAT32_MAX_FILE).map(|t| t.archive_path.clone()))
+            .flatten();
+        let (save_space, save_space_reason) = match job::layout_for(self.reader.as_ref(), &self.path, &volumes, &ExtractOptions { save_space: true, ..probe.clone() }, &plan) {
+            Ok(l) => (Some(SaveSpace { mode: l.mode, peak: l.peak(&l.order()).min(needed + (256 << 20)) }), None),
+            Err(why) => (None, Some(why.to_string())),
+        };
+        SpaceCheck {
+            needed,
+            free: crate::fsx::free_space(&opts.dest),
+            archive_size: volumes.iter().map(|v| v.1).sum(),
+            same_disk: crate::fsx::same_volume(&self.path, &opts.dest),
+            fs,
+            too_large,
+            save_space,
+            save_space_reason,
+        }
     }
 
     /// The archive's files on disk (several for split archives).

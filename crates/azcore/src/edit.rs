@@ -266,6 +266,13 @@ fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> Result<()> {
 
 fn edit_rebuild(path: &Path, fmt: Format, ops: &[EditOp], opts: &EditOptions, progress: &Progress) -> Result<()> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // Rebuilding unpacks everything next to the archive and packs it again.
+    if let (Some(free), Ok(a)) = (crate::fsx::free_space(dir), Archive::open(path, opts.password.as_deref())) {
+        let needed = a.info().unpacked + fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if needed > free {
+            return Err(Error::NoSpace { path: dir.to_path_buf(), needed, free });
+        }
+    }
     let work = tempfile::Builder::new().prefix(".astrazip-edit-").tempdir_in(dir).map_err(|e| Error::at(dir, e))?;
     let root = work.path().join("content");
     let (solid, encrypt_names) = {
