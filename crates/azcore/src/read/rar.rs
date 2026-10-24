@@ -19,6 +19,16 @@ pub fn open(path: &Path, password: Option<String>) -> Result<Box<dyn Reader>> {
 }
 
 #[cfg(feature = "rar")]
+pub fn open_at(path: &Path, index_offset: usize, password: Option<String>) -> Result<Box<dyn Reader>> {
+    Ok(Box::new(imp::RarReader::open_at(path, index_offset, password)?))
+}
+
+#[cfg(not(feature = "rar"))]
+pub fn open_at(_path: &Path, _index_offset: usize, _password: Option<String>) -> Result<Box<dyn Reader>> {
+    Err(Error::Unsupported("RAR support was not built in".into()))
+}
+
+#[cfg(feature = "rar")]
 mod imp {
     use std::{
         fs,
@@ -47,6 +57,10 @@ mod imp {
         comment: Option<String>,
         volumes: u32,
         archive_size: u64,
+        /// Index of the first entry listed (a set opened from a later part).
+        index_offset: usize,
+        /// File headers UnRAR listed (some may have no usable name).
+        headers: usize,
     }
 
     fn map(e: UnrarError) -> Error {
@@ -70,7 +84,24 @@ mod imp {
     impl RarReader {
         pub fn open(path: &Path, password: Option<String>) -> Result<Self> {
             let first = UnrarArchive::new(path).as_first_part().filename().to_path_buf();
-            let mut me = RarReader { path: first, entries: Vec::new(), password, solid: false, encrypted_names: false, comment: None, volumes: 1, archive_size: 0 };
+            Self::open_at(&first, 0, password)
+        }
+
+        /// Opens the set from `path` on (an earlier part may be gone);
+        /// entries are numbered from `index_offset`.
+        pub fn open_at(path: &Path, index_offset: usize, password: Option<String>) -> Result<Self> {
+            let mut me = RarReader {
+                path: path.to_path_buf(),
+                entries: Vec::new(),
+                password,
+                solid: false,
+                encrypted_names: false,
+                comment: None,
+                volumes: 1,
+                archive_size: 0,
+                index_offset,
+                headers: 0,
+            };
             me.list()?;
             Ok(me)
         }
@@ -83,8 +114,11 @@ mod imp {
             self.solid = listing.is_solid();
             self.encrypted_names = listing.has_encrypted_headers();
             let mut entries = Vec::new();
+            let mut headers = 0;
             for (i, h) in listing.enumerate() {
                 let h = h.map_err(map)?;
+                headers = i + 1;
+                let i = i + self.index_offset;
                 let path = normalize_path(&h.filename.to_string_lossy());
                 if path.is_empty() {
                     continue;
@@ -105,6 +139,7 @@ mod imp {
                 });
             }
             self.entries = entries;
+            self.headers = headers;
             self.comment = String::from_utf8(comment).ok().map(|c| c.trim_end_matches('\0').to_string()).filter(|c| !c.trim().is_empty());
             let parts = UnrarArchive::new(&self.path).all_parts();
             let mut volumes = 0;
@@ -193,13 +228,19 @@ mod imp {
                 return Err(Error::PasswordRequired);
             }
             let mut cursor = archive(&self.path, &self.password).open_for_processing().map_err(map)?;
-            let mut index = 0usize;
+            let mut index = self.index_offset;
             let last = plan.targets.iter().rposition(|t| t.as_ref().is_some_and(|t| !t.is_dir));
             loop {
                 if ctx.progress.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
                 let Some(header) = cursor.read_header().map_err(map)? else { break };
+                if header.entry().is_split_before() {
+                    // The rest of a file that began in a part already used up
+                    // (a continued job opens the set from a later part).
+                    cursor = header.skip().map_err(map)?;
+                    continue;
+                }
                 let i = index;
                 index += 1;
                 let target = plan.get(i).filter(|t| !t.is_dir);
@@ -209,12 +250,21 @@ mod imp {
                         if let Some(parent) = t.path.parent() {
                             fs::create_dir_all(parent).map_err(|e| Error::at(parent, e))?;
                         }
-                        if t.replace {
-                            let _ = fs::remove_file(&t.path);
+                        let part = super::super::part_path(&t.path);
+                        let write_to = part.clone().unwrap_or_else(|| t.path.clone());
+                        if t.replace || part.is_some() {
+                            let _ = fs::remove_file(&write_to);
                         }
-                        match header.extract_to(&t.path) {
+                        match header.extract_to(&write_to) {
                             Ok(next) => {
+                                if let Some(part) = &part {
+                                    if let Err(e) = fs::rename(part, &t.path) {
+                                        let _ = fs::remove_file(part);
+                                        return Err(Error::at(&t.path, e));
+                                    }
+                                }
                                 super::super::mark_zone(&t.path, ctx.zone.as_deref());
+                                super::super::written_elsewhere(t, ctx);
                                 ctx.progress.add_bytes(t.size);
                                 ctx.progress.file_done();
                                 let mut r = ctx.report.lock();
@@ -225,7 +275,9 @@ mod imp {
                             Err(e) => {
                                 let err = map(e);
                                 if !ctx.keep_broken {
-                                    let _ = fs::remove_file(&t.path);
+                                    let _ = fs::remove_file(&write_to);
+                                } else if let Some(part) = &part {
+                                    let _ = fs::rename(part, &t.path);
                                 }
                                 return Err(match err {
                                     Error::Corrupt(_) => Error::Corrupt(format!("{}: CRC error", t.archive_path)),
@@ -241,6 +293,49 @@ mod imp {
                 }
             }
             Ok(())
+        }
+
+        fn volume_paths(&self) -> Vec<PathBuf> {
+            super::super::rarvol::volume_set(&self.path).map(|v| v.into_iter().map(|(p, _)| p).collect()).unwrap_or_default()
+        }
+
+        /// One unit per part: a part goes once every file with a piece in it is out.
+        fn consume_units(&self) -> std::result::Result<super::super::consume::Parts, super::super::consume::Reason> {
+            use super::super::consume::Unit;
+            if self.solid {
+                return Err("solid");
+            }
+            let set = super::super::rarvol::volume_set(&self.path).ok_or("layout")?;
+            if set.len() < 2 {
+                return Err("singleVolume");
+            }
+            let sizes: std::collections::HashMap<usize, u64> = self.entries.iter().map(|e| (e.index, e.size)).collect();
+            let mut g = self.index_offset;
+            let mut units = Vec::with_capacity(set.len());
+            let mut start = 0u64;
+            for (v, (p, scan)) in set.iter().enumerate() {
+                let len = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                let mut members = Vec::new();
+                for &(before, _) in &scan.files {
+                    if before {
+                        if g == self.index_offset {
+                            return Err("layout");
+                        }
+                        members.push(g - 1);
+                    } else {
+                        members.push(g);
+                        g += 1;
+                    }
+                }
+                members.dedup();
+                let size = members.iter().filter_map(|m| sizes.get(m)).sum();
+                units.push(Unit { ranges: vec![(start, start + len)], members, volume: Some(v), size });
+                start += len;
+            }
+            if g - self.index_offset != self.headers {
+                return Err("layout");
+            }
+            Ok((units, Vec::new(), Vec::new()))
         }
 
         fn test(&mut self, progress: &Progress) -> Result<TestReport> {

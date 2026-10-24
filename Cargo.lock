@@ -331,12 +331,14 @@ dependencies = [
  "getrandom 0.4.3",
  "globset",
  "hmac",
+ "libc",
  "liblzma",
  "lzxd",
  "parking_lot",
  "pbkdf2",
  "rayon",
  "serde",
+ "serde_json",
  "sevenz-rust2",
  "sha1",
  "sha2 0.11.1",
@@ -345,6 +347,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "unrar",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
  "zstd",
@@ -5091,8 +5094,6 @@ checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 [[package]]
 name = "unrar"
 version = "0.5.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ec61343a630d2b50d13216dea5125e157d3fc180a7d3f447d22fe146b648fc"
 dependencies = [
  "bitflags 2.13.2",
  "regex",

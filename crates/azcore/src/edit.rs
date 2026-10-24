@@ -281,3 +281,15 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// An append in place, journaled so a crash can be undone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppendJob {
+    pub archive: PathBuf,
+}
+
+pub(crate) fn undo_append(journal: crate::journal::Journal, j: AppendJob) -> Result<PathBuf> {
+    journal.finish();
+    Ok(j.archive)
+}

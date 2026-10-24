@@ -158,7 +158,7 @@ fn guess_kind(line: &[u8]) -> Kind {
 
 fn value(kind: Kind, c: u8) -> Option<u8> {
     match kind {
-        Kind::Uu => (32..=96).contains(&c).then_some((c - 32) & 63),
+        Kind::Uu => (32..=96).contains(&c).then(|| (c - 32) & 63),
         Kind::Xx => XX.iter().position(|x| *x == c).map(|p| p as u8),
         Kind::Base64 => B64.iter().position(|x| *x == c).map(|p| p as u8),
     }

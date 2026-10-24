@@ -2,12 +2,16 @@
 
 mod arj;
 mod cab;
+pub mod consume;
+mod durable;
 pub(crate) mod generic;
 mod iso;
+pub(crate) mod job;
 mod lzh;
 pub(crate) mod lzw;
 mod plan;
 mod rar;
+mod rarvol;
 mod sevenz;
 mod single;
 mod tar;
@@ -24,6 +28,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub use plan::{plan, AskFn, Conflict, ConflictAnswer, ConflictChoice, Plan, Target};
+
 
 use crate::{
     entry::{ArchiveInfo, Entry},
@@ -61,11 +66,14 @@ pub struct ExtractOptions {
     pub keep_broken: bool,
     /// 0 = one per CPU.
     pub threads: usize,
+    /// Use the archive up while extracting, so no room is needed for both
+    /// it and its contents; the archive is gone at the end.
+    pub save_space: bool,
 }
 
 impl Default for ExtractOptions {
     fn default() -> Self {
-        Self { dest: PathBuf::new(), selection: Vec::new(), base: None, flatten: false, overwrite: Overwrite::Ask, keep_broken: false, threads: 0 }
+        Self { dest: PathBuf::new(), selection: Vec::new(), base: None, flatten: false, overwrite: Overwrite::Ask, keep_broken: false, threads: 0, save_space: false }
     }
 }
 
@@ -79,6 +87,12 @@ pub struct ExtractReport {
     pub warnings: Vec<String>,
     pub dest: PathBuf,
     pub elapsed_ms: u64,
+    /// The archive was used up while extracting.
+    pub save_space: bool,
+    /// ...and is gone now (everything came out).
+    pub archive_removed: bool,
+    /// Disk space the archive gave back.
+    pub freed_bytes: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -109,6 +123,15 @@ pub(crate) trait Reader: Send {
     fn test(&mut self, progress: &Progress) -> Result<TestReport>;
     /// The first `limit` bytes of one entry (preview, quick look).
     fn read_entry(&mut self, index: usize, limit: u64) -> Result<Vec<u8>>;
+    /// How the archive splits into pieces that can be released one by one
+    /// (units, ranges kept, index ranges at the end), for space-saving extraction.
+    fn consume_units(&self) -> std::result::Result<consume::Parts, consume::Reason> {
+        Err("format")
+    }
+    /// The archive's files on disk (all volumes, in order).
+    fn volume_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 }
 
 /// Shared extraction context passed to the format readers.
@@ -123,6 +146,10 @@ pub(crate) struct Ctx<'a> {
     /// The archive's "downloaded from the internet" mark (Windows), copied to
     /// every extracted file so SmartScreen and Office Protected View still apply.
     pub zone: Option<Vec<u8>>,
+    /// Journaled jobs: files go here once written, to be flushed and recorded.
+    pub(crate) durable: Option<&'a durable::Syncer>,
+    /// Entry indices in the order to extract them (space-saving jobs).
+    pub order: Option<&'a [usize]>,
 }
 
 /// An open archive.
@@ -159,6 +186,22 @@ impl Archive {
         Ok(Archive { reader, path: path.to_path_buf() })
     }
 
+    /// Opens a ZIP or 7z from an already-open source (a used-up archive
+    /// read through its saved index).
+    pub(crate) fn open_source(path: &Path, fmt: Format, src: std::sync::Arc<Source>, password: Option<&str>) -> Result<Archive> {
+        let pw = password.filter(|p| !p.is_empty()).map(str::to_string);
+        let reader: Box<dyn Reader> = match fmt {
+            Format::Zip => Box::new(zip::ZipReader::open(src, path, pw)?),
+            Format::SevenZ => Box::new(sevenz::SevenZReader::open(src, path, pw)?),
+            _ => return Err(Error::Unsupported(format!("continuing {} jobs", fmt.label()))),
+        };
+        Ok(Archive { reader, path: path.to_path_buf() })
+    }
+
+    pub(crate) fn reader_mut(&mut self) -> &mut dyn Reader {
+        self.reader.as_mut()
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -180,32 +223,65 @@ impl Archive {
     }
 
     /// Extracts with `ask` deciding each conflict when `overwrite` is `Ask`
-    /// (without it, Ask behaves like Rename).
+    /// (without it, Ask behaves like Rename). Big extractions are journaled
+    /// (they can continue after a crash or a full disk) when a journal folder
+    /// is set; `save_space` uses the archive up as files come out.
     pub fn extract(&mut self, opts: &ExtractOptions, ask: Option<&plan::AskFn<'_>>, progress: &Progress) -> Result<ExtractReport> {
         progress.set_phase("plan");
         fs::create_dir_all(&opts.dest).map_err(|e| Error::at(&opts.dest, e))?;
         let plan = plan::plan(self.reader.entries(), opts, ask)?;
-        let report = Mutex::new(ExtractReport { dest: opts.dest.clone(), skipped: plan.skipped, ..Default::default() });
-        progress.set_totals(plan.bytes, plan.files);
-        // Folders first, so empty ones exist and file writes never race on them.
-        for t in plan.targets.iter().flatten().filter(|t| t.is_dir) {
-            fs::create_dir_all(&t.path).map_err(|e| Error::at(&t.path, e))?;
-            report.lock().dirs += 1;
+        job::preflight(&plan, opts)?;
+        let volumes = job::volume_lens(&self.volume_paths());
+        let layout = if opts.save_space {
+            Some(job::layout_for(self.reader.as_ref(), &self.path, &volumes, opts, &plan).map_err(|why| Error::Unsupported(format!("saving space while extracting ({why})")))?)
+        } else {
+            None
+        };
+        let journal = if layout.is_some() || plan.bytes >= job::JOURNAL_MIN.load(std::sync::atomic::Ordering::Relaxed) {
+            let record = job::ExtractJob {
+                archive: self.path.clone(),
+                format: self.format(),
+                volumes: volumes.clone(),
+                mtime: job::mtime_of(&self.path),
+                opts: opts.clone(),
+                targets: plan.targets.iter().flatten().cloned().collect(),
+                bytes: plan.bytes,
+                files: plan.files,
+                skipped: plan.skipped,
+                encrypted: self.entries().iter().any(|e| e.encrypted) || self.info().encrypted_names,
+                layout: layout.clone(),
+            };
+            crate::journal::Journal::create(&crate::resume::JobRecord::Extract(Box::new(record)))?.map(std::sync::Arc::new)
+        } else {
+            None
+        };
+        if layout.is_some() && journal.is_none() {
+            return Err(Error::Unsupported("saving space while extracting (noJournal)".into()));
         }
-        progress.set_phase("extract");
-        let ctx =
-            Ctx { progress, report: &report, keep_broken: opts.keep_broken, threads: threads(opts.threads), links: Mutex::new(Vec::new()), zone: zone_identifier(&self.path) };
-        self.reader.extract(&plan, &ctx)?;
-        create_links(&opts.dest, &ctx);
-        // Folder times last: writing files inside a folder bumps its mtime.
-        for t in plan.targets.iter().flatten().filter(|t| t.is_dir) {
-            if let Some(m) = t.modified {
-                let _ = filetime::set_file_mtime(&t.path, filetime::FileTime::from_unix_time(m, 0));
+        let releaser = match (&layout, &journal) {
+            (Some(l), Some(j)) => {
+                if l.mode == consume::ConsumeMode::Truncate {
+                    // The index at the end is cut away first: keep a copy.
+                    let src = crate::source::Source::open(&self.path)?;
+                    let tail = j.side_path("tail");
+                    consume::save_tail(&tail, &src, &l.tail).map_err(|e| Error::at(&tail, e))?;
+                }
+                Some(consume::Releaser::new(l.clone(), &job::initially_out(self.reader.entries(), &plan)))
             }
+            _ => None,
+        };
+        let setup = job::Setup { journal, releaser, done_files: 0, done_bytes: 0 };
+        job::run(self.reader.as_mut(), &self.path, &plan, opts, progress, setup)
+    }
+
+    /// The archive's files on disk (several for split archives).
+    pub fn volume_paths(&self) -> Vec<PathBuf> {
+        let v = self.reader.volume_paths();
+        if v.is_empty() {
+            vec![self.path.clone()]
+        } else {
+            v
         }
-        let mut report = report.into_inner();
-        report.elapsed_ms = progress.snapshot().elapsed_ms;
-        Ok(report)
     }
 
     pub fn test(&mut self, progress: &Progress) -> Result<TestReport> {
@@ -236,12 +312,36 @@ impl Archive {
     }
 }
 
+/// Opens what is left of a multi-part RAR a space-saving job is using up:
+/// from its first remaining part, numbering entries as the whole set did.
+pub(crate) fn open_rar_volumes(layout: &consume::Layout, password: Option<&str>) -> Result<Archive> {
+    let k = layout.volumes.iter().position(|(p, _)| p.exists()).ok_or_else(|| Error::Other("every part of the archive is gone".into()))?;
+    let first_member = |u: usize| layout.units.get(u).and_then(|u| u.members.first().copied());
+    let offset = match (k, first_member(k)) {
+        (0, _) => 0,
+        (_, Some(f)) if layout.units[k - 1].members.last() == Some(&f) => f + 1,
+        (_, Some(f)) => f,
+        (_, None) => return Err(Error::Other("the archive no longer matches the interrupted job".into())),
+    };
+    let path = layout.volumes[k].0.clone();
+    let reader = rar::open_at(&path, offset, password.filter(|p| !p.is_empty()).map(str::to_string))?;
+    Ok(Archive { reader, path })
+}
+
 pub(crate) fn threads(requested: usize) -> usize {
     if requested > 0 {
         requested
     } else {
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
     }
+}
+
+/// Where a file is written before it gets its real name: a power cut or a
+/// crash never leaves a half-written file under the name of a complete one.
+/// None when the name is too long for a suffix (the file is then written in place).
+pub(crate) fn part_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_string_lossy();
+    (name.len() + 7 <= 240).then(|| path.with_file_name(format!("{name}.azpart")))
 }
 
 /// Writes one file from a reader into its target, honouring mtime and mode.
@@ -259,9 +359,14 @@ pub(crate) fn write_file(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Res
         fs::remove_file(&target.path).map_err(|e| Error::at(&target.path, e))?;
     } else if target.replace {
         clear_readonly(&target.path);
+    } else if target.path.exists() {
+        // Appeared since the plan was made: never overwrite it unasked.
+        return Err(Error::at(&target.path, io::Error::from(io::ErrorKind::AlreadyExists)));
     }
-    let file = if target.replace { fs::File::create(&target.path) } else { fs::OpenOptions::new().write(true).create_new(true).open(&target.path) }
-        .map_err(|e| Error::at(&target.path, e))?;
+    let part = part_path(&target.path);
+    let write_to = part.as_deref().unwrap_or(&target.path);
+    let file = if part.is_some() || target.replace { fs::File::create(write_to) } else { fs::OpenOptions::new().write(true).create_new(true).open(write_to) }
+        .map_err(|e| Error::at(write_to, e))?;
     let mut w = ProgressWriter::new(io::BufWriter::with_capacity(512 * 1024, file), ctx.progress);
     let res = copy_big(&mut SourceErrors(data), &mut w).and_then(|n| {
         use std::io::Write;
@@ -271,26 +376,51 @@ pub(crate) fn write_file(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Res
     let file = w.into_inner().into_inner().map_err(|e| e.into_error());
     match res {
         Ok(n) => {
-            let file = file.map_err(|e| Error::at(&target.path, e))?;
+            let file = file.map_err(|e| Error::at(write_to, e))?;
             if let Some(m) = target.modified {
                 let _ = file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.max(0) as u64));
             }
-            drop(file);
+            if let Some(part) = &part {
+                fs::rename(part, &target.path).map_err(|e| {
+                    let _ = fs::remove_file(part);
+                    Error::at(&target.path, e)
+                })?;
+            }
             set_mode(&target.path, target.mode);
             mark_zone(&target.path, ctx.zone.as_deref());
-            let mut r = ctx.report.lock();
-            r.files += 1;
-            r.bytes += n;
+            {
+                let mut r = ctx.report.lock();
+                r.files += 1;
+                r.bytes += n;
+            }
             ctx.progress.file_done();
+            if let Some(d) = ctx.durable {
+                d.submit(durable::Written { index: target.index, file: Some(file), path: target.path.clone(), bytes: n });
+            }
             Ok(())
         }
         Err(e) => {
             drop(file);
-            if !ctx.keep_broken {
-                let _ = fs::remove_file(&target.path);
+            if ctx.keep_broken {
+                // Whatever could be read, under its real name.
+                if let Some(part) = &part {
+                    let _ = fs::rename(part, &target.path);
+                }
+            } else {
+                let _ = fs::remove_file(write_to);
             }
             Err(map_read_error(e, &target.archive_path))
         }
+    }
+}
+
+/// Hands a file some other code wrote (UnRAR) to the journal's flusher.
+pub(crate) fn written_elsewhere(target: &Target, ctx: &Ctx) {
+    let Some(d) = ctx.durable else { return };
+    // Flushing needs a handle with write access; a read-only file is let go
+    // (a continued job writes it again).
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(&target.path) {
+        d.submit(durable::Written { index: target.index, file: Some(file), path: target.path.clone(), bytes: target.size });
     }
 }
 

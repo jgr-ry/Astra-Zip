@@ -10,7 +10,6 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rayon::prelude::*;
 use sevenz_rust2::{Archive as SzArchive, ArchiveEntry, BlockDecoder, EncoderMethod, Password};
 
 use super::{drain, map_read_error, read_limited, write_file, Ctx, Plan, Reader, TestFailure, TestReport};
@@ -115,7 +114,7 @@ impl SevenZReader {
     /// Decodes the blocks holding wanted files, calling `each` for every
     /// wanted file (by entry index). Blocks run in parallel.
     /// Returns the damaged files (name, problem); other errors abort.
-    fn for_wanted<F>(&self, wanted: &[bool], threads: usize, progress: &Progress, each: F) -> Result<Vec<(String, String)>>
+    fn for_wanted<F>(&self, wanted: &[bool], threads: usize, order: Option<&[usize]>, progress: &Progress, each: F) -> Result<Vec<(String, String)>>
     where
         F: Fn(usize, &mut dyn Read) -> Result<()> + Sync,
     {
@@ -129,7 +128,17 @@ impl SevenZReader {
                 }
             }
         }
-        let blocks: Vec<usize> = (0..a.blocks.len()).filter(|&b| last_in_block[b].is_some()).collect();
+        let mut blocks: Vec<usize> = (0..a.blocks.len()).filter(|&b| last_in_block[b].is_some()).collect();
+        if let Some(order) = order {
+            // Blocks in the order their files are wanted (a space-saving job's order).
+            let mut rank = vec![usize::MAX; a.blocks.len()];
+            for (r, &i) in order.iter().enumerate() {
+                if let Some(Some(b)) = a.stream_map.file_block_index.get(i) {
+                    rank[*b] = rank[*b].min(r);
+                }
+            }
+            blocks.sort_by_key(|&b| rank[b]);
+        }
         let per_block_threads = if blocks.len() <= 1 { threads as u32 } else { 1 };
         let pw = self.pw();
         let files_ptr = a.files.as_ptr() as usize;
@@ -203,8 +212,17 @@ impl SevenZReader {
         };
 
         if blocks.len() > 1 {
-            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| Error::Other(e.to_string()))?;
-            pool.install(|| blocks.par_iter().for_each(|&b| run(b)));
+            // Workers take the next block in order.
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for _ in 0..threads.clamp(1, blocks.len()) {
+                    s.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&b) = blocks.get(i) else { break };
+                        run(b);
+                    });
+                }
+            });
         } else {
             blocks.iter().for_each(|&b| run(b));
         }
@@ -283,9 +301,17 @@ impl Reader for SevenZReader {
                 }
             }
         }
-        let damaged = self.for_wanted(&wanted, ctx.threads, ctx.progress, |idx, r| write_file(plan.get(idx).expect("planned"), r, ctx))?;
+        let damaged = self.for_wanted(&wanted, ctx.threads, ctx.order, ctx.progress, |idx, r| write_file(plan.get(idx).expect("planned"), r, ctx))?;
         ctx.report.lock().warnings.extend(damaged.into_iter().map(|(name, m)| format!("{name}: {m}")));
         Ok(())
+    }
+
+    fn consume_units(&self) -> std::result::Result<super::consume::Parts, super::consume::Reason> {
+        super::consume::sevenz_units(&self.archive, self.src.len())
+    }
+
+    fn volume_paths(&self) -> Vec<std::path::PathBuf> {
+        self.src.paths().to_vec()
     }
 
     fn test(&mut self, progress: &Progress) -> Result<TestReport> {
@@ -295,7 +321,7 @@ impl Reader for SevenZReader {
         let wanted: Vec<bool> = self.archive.files.iter().map(|f| f.has_stream && f.size > 0).collect();
         let report = Mutex::new(TestReport::default());
         let names: Vec<&str> = self.archive.files.iter().map(|f| f.name.as_str()).collect();
-        let res = self.for_wanted(&wanted, super::threads(0), progress, |idx, r| {
+        let res = self.for_wanted(&wanted, super::threads(0), None, progress, |idx, r| {
             progress.set_current(names[idx]);
             let n = drain(r, progress).map_err(|e| map_read_error(e, names[idx]))?;
             let mut rep = report.lock();
@@ -321,7 +347,7 @@ impl Reader for SevenZReader {
         wanted[index] = true;
         let out = Mutex::new(Vec::new());
         let progress = Progress::new();
-        let res = self.for_wanted(&wanted, super::threads(0), &progress, |idx, r| {
+        let res = self.for_wanted(&wanted, super::threads(0), None, &progress, |idx, r| {
             let data = read_limited(r, limit).map_err(|e| map_read_error(e, &self.archive.files[idx].name))?;
             // The rest of the entry must still be consumed for the CRC check
             // to be skipped cleanly; nothing follows it that we need.

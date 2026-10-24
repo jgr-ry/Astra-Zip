@@ -13,16 +13,27 @@ use crate::{
     paths::{safe_join, sanitize_component, unique_path},
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Target {
+    /// The entry this target is for (`Entry::index`).
+    #[serde(rename = "i")]
+    pub index: usize,
+    #[serde(rename = "p")]
     pub path: PathBuf,
+    #[serde(rename = "a")]
     pub archive_path: String,
+    #[serde(rename = "d", default, skip_serializing_if = "std::ops::Not::not")]
     pub is_dir: bool,
+    #[serde(rename = "l", default, skip_serializing_if = "std::ops::Not::not")]
     pub is_symlink: bool,
+    #[serde(rename = "s")]
     pub size: u64,
+    #[serde(rename = "m", default)]
     pub modified: Option<i64>,
+    #[serde(rename = "o", default)]
     pub mode: Option<u32>,
     /// The file exists and the user chose to replace it.
+    #[serde(rename = "r", default, skip_serializing_if = "std::ops::Not::not")]
     pub replace: bool,
 }
 
@@ -117,7 +128,7 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
         };
 
         let mut target =
-            Target { path, archive_path: e.path.clone(), is_dir: e.is_dir, is_symlink: e.is_symlink, size: e.size, modified: e.modified, mode: e.mode, replace: false };
+            Target { index: e.index, path, archive_path: e.path.clone(), is_dir: e.is_dir, is_symlink: e.is_symlink, size: e.size, modified: e.modified, mode: e.mode, replace: false };
 
         if !e.is_dir {
             // Two entries landing on the same name (duplicates in the archive,

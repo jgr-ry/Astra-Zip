@@ -1,6 +1,7 @@
 //! Creating archives.
 
 mod collect;
+pub mod moving;
 mod sevenz;
 mod stream;
 

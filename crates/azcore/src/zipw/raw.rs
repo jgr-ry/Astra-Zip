@@ -51,6 +51,12 @@ fn read_exact_at(src: &Source, off: u64, buf: &mut [u8]) -> io::Result<()> {
 /// Parses the central directory. Returns entries in directory order (the
 /// same order, and so the same indices, every reader uses) and the comment.
 pub fn read_central(src: &Source) -> Result<(Vec<CdEntry>, Vec<u8>)> {
+    read_central_full(src).map(|(e, c, _)| (e, c))
+}
+
+/// Like `read_central`, plus where the central directory starts (everything
+/// from there to the end is the index; entries' data lies before it).
+pub fn read_central_full(src: &Source) -> Result<(Vec<CdEntry>, Vec<u8>, u64)> {
     let len = src.len();
     let tail_len = len.min(65_557) as usize;
     let mut tail = vec![0u8; tail_len];
@@ -147,7 +153,7 @@ pub fn read_central(src: &Source) -> Result<(Vec<CdEntry>, Vec<u8>)> {
         out.push(CdEntry { h, offset });
         i = end;
     }
-    Ok((out, comment))
+    Ok((out, comment, actual_start))
 }
 
 /// Reads the EOCD at `tail[i]` (and its ZIP64 record) and checks that the

@@ -30,6 +30,15 @@ pub enum Error {
     /// give up instead of freezing until it ends).
     #[error("another task is still using this archive")]
     Busy,
+    /// The job stopped but kept its place: it can be continued later.
+    #[error("paused; it can be continued later")]
+    Paused,
+    /// Checked before starting: the disk doesn't have room for the job.
+    #[error("not enough free space on {path}: {needed} bytes needed, {free} free")]
+    NoSpace { path: PathBuf, needed: u64, free: u64 },
+    /// A file is bigger than the destination's file system allows (FAT32: 4 GB).
+    #[error("{0} is larger than the destination disk allows for one file (FAT32: 4 GB)")]
+    FileTooLarge(String),
     #[error("{0}")]
     Other(String),
 }
@@ -44,6 +53,8 @@ impl Error {
 
     pub fn kind(&self) -> &'static str {
         match self {
+            Error::Io(e) | Error::IoAt { source: e, .. } if crate::fsx::is_disk_full(e) => "diskFull",
+            Error::Io(e) | Error::IoAt { source: e, .. } if crate::fsx::is_file_too_large(e) => "fileTooLarge",
             Error::Io(_) | Error::IoAt { .. } => "io",
             Error::PasswordRequired => "passwordRequired",
             Error::WrongPassword => "wrongPassword",
@@ -53,8 +64,16 @@ impl Error {
             Error::Cancelled => "cancelled",
             Error::UnsafePath(_) => "unsafePath",
             Error::Busy => "busy",
+            Error::Paused => "paused",
+            Error::NoSpace { .. } => "noSpace",
+            Error::FileTooLarge(_) => "fileTooLarge",
             Error::Other(_) => "other",
         }
+    }
+
+    /// The disk filled up while writing (the job can go on once there is room).
+    pub fn is_disk_full(&self) -> bool {
+        self.kind() == "diskFull"
     }
 
     /// Normalises an io::Error that may carry our cancel marker.
@@ -70,9 +89,13 @@ impl Error {
 impl Serialize for Error {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("Error", 2)?;
+        let mut st = s.serialize_struct("Error", 4)?;
         st.serialize_field("kind", self.kind())?;
         st.serialize_field("message", &self.to_string())?;
+        if let Error::NoSpace { needed, free, .. } = self {
+            st.serialize_field("needed", needed)?;
+            st.serialize_field("free", free)?;
+        }
         st.end()
     }
 }

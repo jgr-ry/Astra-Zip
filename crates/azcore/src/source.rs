@@ -15,15 +15,23 @@ use std::{
 use crate::error::{Error, Result};
 
 struct Part {
-    file: File,
+    /// None: the piece is gone (used up by a space-saving extraction).
+    file: Option<File>,
     start: u64,
     len: u64,
+    /// How much of `len` is really on the disk; past it, a space-saving
+    /// extraction already gave the bytes back (they come from `tail`, or read
+    /// as zeros: nothing reads them).
+    phys: u64,
 }
 
 pub struct Source {
     parts: Vec<Part>,
     len: u64,
     paths: Vec<PathBuf>,
+    /// Saved copies of index ranges (logical offset, bytes) for archives that
+    /// were shortened from their end.
+    tail: Vec<(u64, Vec<u8>)>,
 }
 
 impl Source {
@@ -35,10 +43,33 @@ impl Source {
         for p in &paths {
             let file = File::open(p).map_err(|e| Error::at(p, e))?;
             let len = file.metadata().map_err(|e| Error::at(p, e))?.len();
-            parts.push(Part { file, start, len });
+            parts.push(Part { file: Some(file), start, len, phys: len });
             start += len;
         }
-        Ok(Arc::new(Source { parts, len: start, paths }))
+        Ok(Arc::new(Source { parts, len: start, paths, tail: Vec::new() }))
+    }
+
+    /// Opens an archive a space-saving extraction has partly used up: each
+    /// volume keeps its original length (`len`), whatever is left of it on
+    /// the disk, and `tail` supplies the saved index.
+    pub fn open_consumed(volumes: &[(PathBuf, u64)], tail: Vec<(u64, Vec<u8>)>) -> Result<Arc<Source>> {
+        let mut parts = Vec::with_capacity(volumes.len());
+        let mut start = 0;
+        for (p, len) in volumes {
+            let file = match File::open(p) {
+                Ok(f) => Some(f),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(Error::at(p, e)),
+            };
+            let phys = match &file {
+                Some(f) => f.metadata().map_err(|e| Error::at(p, e))?.len().min(*len),
+                None => 0,
+            };
+            parts.push(Part { file, start, len: *len, phys });
+            start += len;
+        }
+        let paths = volumes.iter().map(|(p, _)| p.clone()).collect();
+        Ok(Arc::new(Source { parts, len: start, paths, tail }))
     }
 
     pub fn len(&self) -> u64 {
@@ -74,9 +105,28 @@ impl Source {
             Err(_) => return Ok(0),
         };
         let part = &self.parts[idx];
+        let logical = offset;
         offset -= part.start;
+        if offset < part.phys {
+            if let Some(file) = &part.file {
+                let max = (part.phys - offset).min(buf.len() as u64) as usize;
+                return pread(file, &mut buf[..max], offset);
+            }
+        }
+        // Given back already: the saved index, or zeros up to it.
         let max = (part.len - offset).min(buf.len() as u64) as usize;
-        pread(&part.file, &mut buf[..max], offset)
+        for (at, bytes) in &self.tail {
+            let end = at + bytes.len() as u64;
+            if logical >= *at && logical < end {
+                let n = ((end - logical) as usize).min(max);
+                let from = (logical - at) as usize;
+                buf[..n].copy_from_slice(&bytes[from..from + n]);
+                return Ok(n);
+            }
+        }
+        let next = self.tail.iter().map(|(at, _)| *at).filter(|at| *at > logical).min().map_or(max, |at| ((at - logical) as usize).min(max));
+        buf[..next].fill(0);
+        Ok(next)
     }
 
     pub fn reader(self: &Arc<Self>) -> PosReader {

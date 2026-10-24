@@ -2,6 +2,7 @@
 members = ["crates/azcore", "crates/azcli", "crates/azapp", "crates/azsfx", "crates/azshell"]
 default-members = ["crates/azcore", "crates/azcli", "crates/azsfx", "crates/azshell"]
 resolver = "2"
+exclude = ["vendor/unrar"]
 
 [workspace.package]
 version = "0.2.1"
@@ -34,3 +35,8 @@ opt-level = 1
 # The self-extractor travels inside every .exe it makes: keep it small.
 [profile.release.package.azsfx]
 opt-level = "s"
+
+# UnRAR's Rust bindings with a fix for an out-of-bounds read when a
+# multi-part RAR moves to its next part (vendor/unrar/src/open_archive.rs).
+[patch.crates-io]
+unrar = { path = "vendor/unrar" }

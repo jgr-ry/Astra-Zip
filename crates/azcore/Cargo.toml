@@ -15,6 +15,7 @@ rar = ["dep:unrar"]
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 # Reading ZIP (all common methods + AES/ZipCrypto). Writing ZIP is our own parallel writer.
 zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "zstd", "lzma", "xz", "ppmd", "legacy-zip", "time"] }
@@ -45,6 +46,14 @@ parking_lot = "0.12"
 # LHA/LZH (lh0-lh7, lhx, lz4/lz5/lzs, pm0-pm2) and the LZX of Microsoft Cabinet files.
 delharc = { version = "0.8", default-features = false, features = ["std", "lh1", "lhx", "lz", "pm"] }
 lzxd = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+# Free space, file-system kind and sparse holes (statvfs, statfs, fallocate).
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Free space, volume facts, sparse holes (FSCTL_SET_ZERO_DATA), durable renames.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
 
 [dev-dependencies]
 tempfile = "3"

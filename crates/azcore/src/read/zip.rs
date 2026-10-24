@@ -5,7 +5,7 @@ use std::{
     io::Read,
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -33,13 +33,15 @@ pub struct ZipReader {
 
 impl ZipReader {
     pub fn open(src: Arc<Source>, path: &Path, password: Option<String>) -> Result<Self> {
-        let mut zip = ZipArchive::new(src.reader()).map_err(|e| match Error::from(e) {
+        let zip = ZipArchive::new(src.reader()).map_err(|e| match Error::from(e) {
             Error::Corrupt(m) => Error::Corrupt(m),
             other => other,
         })?;
         let mut entries = Vec::with_capacity(zip.len());
         for i in 0..zip.len() {
-            let f = zip.by_index_raw(i)?;
+            // The central directory alone (no local header read): a used-up
+            // archive has holes where files already came out.
+            let f = zip.by_index_data(i)?;
             let raw_name = f.name().map(|n| n.into_owned()).unwrap_or_else(|_| format!("file-{i}"));
             let path = normalize_path(&raw_name);
             if path.is_empty() {
@@ -125,48 +127,67 @@ impl Reader for ZipReader {
     }
 
     fn extract(&mut self, plan: &Plan, ctx: &Ctx) -> Result<()> {
-        let jobs: Vec<&Entry> = self.entries.iter().filter(|e| plan.get(e.index).is_some_and(|t| !t.is_dir)).collect();
+        let mut jobs: Vec<&Entry> = self.entries.iter().filter(|e| plan.get(e.index).is_some_and(|t| !t.is_dir)).collect();
         if jobs.iter().any(|e| e.encrypted) && self.password.is_none() {
             return Err(Error::PasswordRequired);
         }
-        // Big files first: the slowest work starts earliest, small files fill in.
-        let mut jobs = jobs;
-        jobs.sort_by_key(|e| std::cmp::Reverse(e.size));
-
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(ctx.threads).build().map_err(|e| Error::Other(e.to_string()))?;
+        match ctx.order {
+            // A space-saving job's order (from the end of the archive backwards, say).
+            Some(order) => {
+                let rank: std::collections::HashMap<usize, usize> = order.iter().enumerate().map(|(r, &i)| (i, r)).collect();
+                jobs.sort_by_key(|e| rank.get(&e.index).copied().unwrap_or(usize::MAX));
+            }
+            // Big files first: the slowest work starts earliest, small files fill in.
+            None => jobs.sort_by_key(|e| std::cmp::Reverse(e.size)),
+        }
+        // Workers take the next job in that order (a shared counter keeps the order).
+        let next = AtomicUsize::new(0);
         let failed = AtomicBool::new(false);
         let first_error: parking_lot::Mutex<Option<Error>> = parking_lot::Mutex::new(None);
         let zip = &self.zip;
         let password = self.password.as_deref();
-        pool.install(|| {
-            jobs.par_iter().for_each_init(
-                || zip.clone(),
-                |zip, e| {
-                    if failed.load(Ordering::Relaxed) || ctx.progress.is_cancelled() {
-                        return;
-                    }
-                    let target = plan.get(e.index).expect("planned");
-                    let res = Self::open_entry(zip, e.index, password, e.encrypted).and_then(|mut f| write_file(target, &mut f, ctx));
-                    if let Err(err) = res {
-                        match err {
-                            // A damaged entry doesn't stop the rest; it is reported.
-                            Error::Corrupt(m) => ctx.report.lock().warnings.push(m),
-                            err => {
-                                failed.store(true, Ordering::Relaxed);
-                                first_error.lock().get_or_insert(err);
+        let workers = ctx.threads.clamp(1, jobs.len().max(1));
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| {
+                    let mut zip = zip.clone();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(e) = jobs.get(i) else { break };
+                        if failed.load(Ordering::Relaxed) || ctx.progress.is_cancelled() {
+                            break;
+                        }
+                        let target = plan.get(e.index).expect("planned");
+                        let res = Self::open_entry(&mut zip, e.index, password, e.encrypted).and_then(|mut f| write_file(target, &mut f, ctx));
+                        if let Err(err) = res {
+                            match err {
+                                // A damaged entry doesn't stop the rest; it is reported.
+                                Error::Corrupt(m) => ctx.report.lock().warnings.push(m),
+                                err => {
+                                    failed.store(true, Ordering::Relaxed);
+                                    first_error.lock().get_or_insert(err);
+                                }
                             }
                         }
                     }
-                },
-            );
+                });
+            }
         });
+        if let Some(e) = first_error.into_inner() {
+            return Err(e);
+        }
         if ctx.progress.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        match first_error.into_inner() {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        Ok(())
+    }
+
+    fn consume_units(&self) -> std::result::Result<super::consume::Parts, super::consume::Reason> {
+        super::consume::zip_units(&self.src, &self.entries)
+    }
+
+    fn volume_paths(&self) -> Vec<std::path::PathBuf> {
+        self.src.paths().to_vec()
     }
 
     fn test(&mut self, progress: &Progress) -> Result<TestReport> {
