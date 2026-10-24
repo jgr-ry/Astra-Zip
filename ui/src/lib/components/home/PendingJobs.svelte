@@ -30,8 +30,8 @@
         <div class="jt">
           <strong class="truncate" title={p.archive}>{t(`pending.${p.kind}`, { name: hostBasename(p.archive) })}</strong>
           <span class="truncate" title={p.target}>
-            {#if p.kind === 'extract'}{t('pending.to', { path: p.target })} · {/if}
             {#if p.bytesTotal > 0}{t('pending.progress', { percent: i18n.percent(pct(p)), done: i18n.size(p.bytesDone), total: i18n.size(p.bytesTotal) })}{/if}
+            {#if p.kind === 'extract'}{p.bytesTotal > 0 ? ' · ' : ''}{t('pending.to', { path: p.target })}{/if}
           </span>
           {#if p.bytesTotal > 0}
             <span class="bar" aria-hidden="true"><span style:width="{pct(p) * 100}%"></span></span>

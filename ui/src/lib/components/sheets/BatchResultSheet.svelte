@@ -10,7 +10,19 @@
   let { state: st }: { state: BatchResultSheetState } = $props();
   const ok = $derived(st.items.filter((i) => !i.error).length);
   const failed = $derived(st.items.length - ok);
-  import { errorMessage } from '../../stores/actions';
+  import { errorMessage, extractBatch } from '../../stores/actions';
+  import type { BatchItem } from '../../api';
+
+  let busy = $state<string | null>(null);
+  /** Runs one archive again, using it up as it is extracted (no room was left for both). */
+  async function saveSpace(it: BatchItem) {
+    if (!st.retry || busy) return;
+    busy = it.archive;
+    const r = st.retry;
+    const again = await extractBatch([it.archive], r.dest, r.smart, { silent: true, folder: r.folder, saveSpace: true });
+    busy = null;
+    if (again?.[0]) st.items = st.items.map((x) => (x.archive === it.archive ? again[0] : x));
+  }
 </script>
 
 <Sheet
@@ -35,6 +47,9 @@
             <span class="d truncate" title={it.dest ?? ''}><Icon name="chevronRight" size={10} stroke={2} />{it.dest}</span>
           {/if}
         </div>
+        {#if it.error?.kind === 'noSpace' && st.retry}
+          <button type="button" class="btn sm" disabled={!!busy} onclick={() => saveSpace(it)}>{t('extract.saveSpace')}</button>
+        {/if}
         {#if !it.error}
           <span class="n tnum">{t('batch.files', { count: it.files })}</span>
           {#if it.dest}

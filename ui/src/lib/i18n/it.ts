@@ -356,6 +356,7 @@ const it: Messages = {
     errorSingle: 'Questo formato accetta un solo file.',
   },
   progress: {
+    pause: 'Pausa',
     scan: 'Analisi di «{name}»',
     find: 'Ricerca in «{name}»',
     extract: 'Estrazione di «{name}»',

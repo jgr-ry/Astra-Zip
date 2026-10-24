@@ -356,6 +356,7 @@ const pt: Messages = {
     errorSingle: 'Este formato só aceita um ficheiro.',
   },
   progress: {
+    pause: 'Pausar',
     scan: 'A analisar «{name}»',
     find: 'A procurar em «{name}»',
     extract: 'A extrair «{name}»',

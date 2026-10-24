@@ -28,7 +28,7 @@ use parking_lot::{Condvar, Mutex};
 use super::consume::Releaser;
 use crate::journal::Journal;
 
-const MAX_PENDING: u64 = 1 << 30;
+const MAX_PENDING: u64 = 256 << 20;
 const BATCH: usize = 512;
 
 pub(crate) struct Written {

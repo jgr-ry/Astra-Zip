@@ -356,6 +356,7 @@ const ca: Messages = {
     errorSingle: 'Aquest format només admet un fitxer.',
   },
   progress: {
+    pause: 'Pausa',
     scan: 'S’està analitzant «{name}»',
     find: 'S’està cercant a «{name}»',
     extract: 'S’està extraient «{name}»',

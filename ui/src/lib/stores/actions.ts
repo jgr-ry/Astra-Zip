@@ -67,7 +67,7 @@ export function reportError(e: unknown, title?: string) {
  * archive can be used up as it is extracted, offers that and runs again.
  */
 export async function runExtract(id: number, options: ExtractOptions, name: string, deleteAfter = false): Promise<ExtractReport> {
-  const go = (o: ExtractOptions) => jobs.run<ExtractReport>(() => api.extract(id, o, deleteAfter && !o.saveSpace), 'extract', name);
+  const go = (o: ExtractOptions) => jobs.run<ExtractReport>(() => api.extract(id, o, deleteAfter && !o.saveSpace), 'extract', name, { pausable: !!o.saveSpace });
   try {
     return await go(options);
   } catch (e) {
@@ -310,7 +310,7 @@ export async function extractToPicked(selection: string[]) {
 export async function compress(options: CreateOptions): Promise<CreateReport | null> {
   const name = hostBasename(options.output);
   try {
-    const report = await jobs.run<CreateReport>(() => api.createArchive(options), 'compress', name);
+    const report = await jobs.run<CreateReport>(() => api.createArchive(options), 'compress', name, { pausable: !!options.moveFiles });
     const saved = report.inputBytes > 0 ? 1 - report.outputBytes / report.inputBytes : 0;
     if (report.warnings?.length) toasts.error(t('pending.warnings', { count: report.warnings.length }), report.warnings.slice(0, 3).join('\n'));
     toasts.success(
@@ -633,7 +633,7 @@ async function batchStartup(paths: string[], mode: 'here' | 'smart' | 'folder', 
   if (standalone && !ok && items) {
     void api.window.setCompact(false);
     ui.view = 'home';
-    ui.sheet = { type: 'batchResult', items };
+    ui.sheet = { type: 'batchResult', items, retry: { dest: null, smart: mode === 'smart', folder: mode === 'folder' } };
     return;
   }
   finishStandalone(standalone, ok);
@@ -853,14 +853,20 @@ export function offerBatch(paths: string[]) {
   ui.sheet = { type: 'batch', paths };
 }
 
-export async function extractBatch(paths: string[], dest: string | null, smart: boolean, opts: { silent?: boolean; folder?: boolean } = {}): Promise<BatchItem[] | null> {
+export async function extractBatch(
+  paths: string[],
+  dest: string | null,
+  smart: boolean,
+  opts: { silent?: boolean; folder?: boolean; saveSpace?: boolean } = {},
+): Promise<BatchItem[] | null> {
   try {
     const items = await jobs.run<BatchItem[]>(
-      () => api.extractFiles(paths, dest, smart, opts.folder ?? false),
+      () => api.extractFiles(paths, dest, smart, opts.folder ?? false, opts.saveSpace ?? false),
       'extract',
       paths.length === 1 ? hostBasename(paths[0]) : t('batch.title', { count: paths.length }).replace(/^\S+\s/, ''),
+      { pausable: !!opts.saveSpace },
     );
-    if (!opts.silent) ui.sheet = { type: 'batchResult', items };
+    if (!opts.silent) ui.sheet = { type: 'batchResult', items, retry: { dest, smart, folder: opts.folder ?? false } };
     return items;
   } catch (e) {
     reportError(e, t('toast.failed'));

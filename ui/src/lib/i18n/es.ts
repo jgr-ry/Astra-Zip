@@ -356,6 +356,7 @@ const es = {
     errorSingle: 'Este formato solo admite un archivo.',
   },
   progress: {
+    pause: 'Pausar',
     scan: 'Analizando «{name}»',
     find: 'Buscando en «{name}»',
     extract: 'Extrayendo «{name}»',

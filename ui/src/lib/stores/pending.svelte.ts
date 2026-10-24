@@ -51,7 +51,7 @@ class PendingStore {
     }
     this.busy = [...this.busy, p.id];
     try {
-      const out = await jobs.run<JobOutcome>(() => api.resumeJob(p.id, password), KIND[p.kind], name);
+      const out = await jobs.run<JobOutcome>(() => api.resumeJob(p.id, password), KIND[p.kind], name, { pausable: p.consuming || p.moving });
       this.#done(out, name);
     } catch (e) {
       const err = toAzError(e);

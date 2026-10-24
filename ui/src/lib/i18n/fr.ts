@@ -356,6 +356,7 @@ const fr: Messages = {
     errorSingle: 'Ce format n’accepte qu’un seul fichier.',
   },
   progress: {
+    pause: 'Mettre en pause',
     scan: 'Analyse de « {name} »',
     find: 'Recherche dans « {name} »',
     extract: 'Extraction de « {name} »',

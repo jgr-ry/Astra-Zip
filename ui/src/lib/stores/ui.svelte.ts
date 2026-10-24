@@ -27,6 +27,8 @@ export interface BatchSheetState {
 export interface BatchResultSheetState {
   type: 'batchResult';
   items: BatchItem[];
+  /** how the batch ran, to run one archive again (saving space) */
+  retry?: { dest: string | null; smart: boolean; folder: boolean };
 }
 export interface ScanSheetState {
   type: 'scan';

@@ -78,7 +78,7 @@
                 <Icon name="minus" size={13} stroke={1.8} />
               </button>
             {/if}
-            <button type="button" class="ib stop" title={t('progress.cancel')} aria-label={t('progress.cancel')} onclick={() => jobs.cancel(j.id)} disabled={j.status === 'done'}>
+            <button type="button" class="ib stop" title={t(j.pausable ? 'progress.pause' : 'progress.cancel')} aria-label={t(j.pausable ? 'progress.pause' : 'progress.cancel')} onclick={() => jobs.cancel(j.id)} disabled={j.status === 'done'}>
               <Icon name="xCircle" size={16} />
             </button>
           </div>

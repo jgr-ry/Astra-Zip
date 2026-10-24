@@ -17,6 +17,8 @@ export interface Job {
   startedAt: number;
   /** hidden from the HUD (tools that render their own progress) */
   silent: boolean;
+  /** stopping keeps its place (it can be continued): the button says Pause */
+  pausable: boolean;
   collapsed: boolean;
 }
 
@@ -70,7 +72,7 @@ class Jobs {
    * Registers a job id returned by a command and resolves with its result
    * (rejects with the AzError on failure/cancel).
    */
-  track<T = unknown>(jobId: number, kind: JobKind, name: string, opts: { silent?: boolean } = {}): Promise<T> {
+  track<T = unknown>(jobId: number, kind: JobKind, name: string, opts: { silent?: boolean; pausable?: boolean } = {}): Promise<T> {
     const job: Job = {
       id: jobId,
       kind,
@@ -82,6 +84,7 @@ class Jobs {
       result: null,
       startedAt: performance.now(),
       silent: opts.silent ?? false,
+      pausable: opts.pausable ?? false,
       collapsed: false,
     };
     this.list = [...this.list, job];
@@ -97,7 +100,7 @@ class Jobs {
   }
 
   /** Convenience: run a command that returns a job id and track it. */
-  async run<T = unknown>(start: () => Promise<number>, kind: JobKind, name: string, opts: { silent?: boolean } = {}): Promise<T> {
+  async run<T = unknown>(start: () => Promise<number>, kind: JobKind, name: string, opts: { silent?: boolean; pausable?: boolean } = {}): Promise<T> {
     const id = await start();
     return this.track<T>(id, kind, name, opts);
   }

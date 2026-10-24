@@ -356,6 +356,7 @@ const de: Messages = {
     errorSingle: 'Dieses Format unterstützt nur eine Datei.',
   },
   progress: {
+    pause: 'Pausieren',
     scan: '„{name}“ wird geprüft',
     find: 'Suche in „{name}“',
     extract: '„{name}“ wird entpackt',
