@@ -195,8 +195,26 @@ fn unique_output(p: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
     (2..).map(|i| parent.join(format!("{stem} ({i}){ext}"))).find(|c| !taken(c)).expect("a free name")
 }
 
-/// Creates an archive. Writes to a temporary file next to the output and
-/// renames it at the end, so a cancelled or failed run leaves nothing behind.
+/// A temporary name next to the output.
+pub(crate) fn temp_base(dir: &Path) -> PathBuf {
+    let mut r = [0u8; 6];
+    let _ = getrandom::fill(&mut r);
+    dir.join(format!(".astrazip-{}.part", r.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+/// The archive being written; removed unless it was finished.
+struct Pending(Option<crate::volumes::SplitFile>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f.discard();
+        }
+    }
+}
+
+/// Creates an archive. Writes to temporary files next to the output and
+/// renames them at the end, so a cancelled or failed run leaves nothing behind.
 pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport> {
     crate::util::init();
     if !opts.format.can_write() {
@@ -238,20 +256,20 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     let added_files: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.path.clone()).collect() } else { Vec::new() };
     let added_dirs: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.dir_path.clone()).collect() } else { Vec::new() };
 
-    let tmp = tempfile::Builder::new().prefix(".astrazip-").suffix(".part").tempfile_in(&dir).map_err(|e| Error::at(&dir, e))?;
-    let file = tmp.reopen().map_err(|e| Error::at(tmp.path(), e))?;
     let files = collected.files;
     let input_bytes = collected.bytes;
     let threads = crate::read::threads(opts.threads);
 
+    // Written straight into its pieces when split: never a whole copy to cut up afterwards.
+    let mut out = Pending(Some(crate::volumes::SplitFile::create(&temp_base(&dir), opts.volume_size).map_err(|e| Error::at(&dir, e))?));
+    let w = out.0.as_mut().expect("open");
     match opts.format {
         Format::Zip => {
-            let mut file = file;
             if let Some(stub) = &stub {
                 // The ZIP's offsets then count from the start of the .exe, as
                 // every reader (and our extractor) expects.
                 let mut s = fs::File::open(stub).map_err(|e| Error::at(stub, e))?;
-                std::io::copy(&mut s, &mut file).map_err(|e| Error::at(stub, e))?;
+                std::io::copy(&mut s, w).map_err(|e| Error::at(stub, e))?;
             }
             let zo = ZipOptions {
                 method: if opts.level == Level::Store { ZipMethod::Store } else { opts.zip_method },
@@ -261,27 +279,16 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
                 smart_store: opts.smart_store,
                 comment: opts.comment.clone(),
             };
-            write_zip(BufWriter::with_capacity(1 << 20, file), collected.into_zip_items(), &zo, progress)?;
+            let bw = write_zip(BufWriter::with_capacity(1 << 20, w), collected.into_zip_items(), &zo, progress)?;
+            bw.into_inner().map_err(|e| Error::from_io(e.into_error()))?;
         }
-        Format::SevenZ => sevenz::write(file, collected, opts, threads, progress)?,
-        f if f.is_tar() => stream::write_tar(file, collected, f, opts.level, threads, progress)?,
-        f if f.is_single_stream() => stream::write_single(file, collected, f, opts.level, threads, progress)?,
+        Format::SevenZ => sevenz::write(w, collected, opts, threads, progress)?,
+        f if f.is_tar() => stream::write_tar(w, collected, f, opts.level, threads, progress)?,
+        f if f.is_single_stream() => stream::write_single(w, collected, f, opts.level, threads, progress)?,
         _ => unreachable!(),
     }
     progress.check()?;
-    if opts.overwrite {
-        // Pieces of an earlier split would otherwise be read as part of this one.
-        crate::volumes::remove_pieces(&output);
-    }
-    // persist replaces atomically (also on Windows): the old file stays intact until the new one is complete.
-    tmp.persist(&output).map_err(|e| Error::at(&output, e.error))?;
-    crate::util::normal_permissions(&output);
-
-    let mut volumes = vec![output.clone()];
-    if let Some(size) = opts.volume_size.filter(|s| *s > 0) {
-        progress.set_phase("split");
-        volumes = crate::volumes::split(&output, size, progress)?;
-    }
+    let volumes = out.0.take().expect("open").finish(&output).map_err(|e| Error::at(&output, e))?;
     let output_bytes = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
 
     if opts.delete_sources {

@@ -28,6 +28,7 @@ pub(crate) enum JobRecord {
     Extract(Box<ExtractJob>),
     Create(Box<crate::write::moving::CreateJob>),
     Append(Box<crate::edit::AppendJob>),
+    Pieces(Box<crate::volumes::PieceJob>),
 }
 
 /// What continuing a job gave.
@@ -38,6 +39,8 @@ pub enum Outcome {
     Create(crate::write::CreateReport),
     /// An interrupted edit was undone: the archive is as it was before.
     Restored { archive: std::path::PathBuf },
+    /// A split or join finished.
+    Pieces { paths: Vec<std::path::PathBuf> },
 }
 
 pub use crate::journal::pending;
@@ -78,6 +81,20 @@ pub(crate) fn describe(id: &str, record: &Path, log: &Path) -> Option<Pending> {
             }
         }
         JobRecord::Create(j) => crate::write::moving::describe(id, created, &j, &steps),
+        JobRecord::Pieces(j) => Pending {
+            id: id.to_string(),
+            created,
+            kind: if j.join { "join" } else { "split" }.into(),
+            archive: j.first.clone(),
+            target: j.output.clone(),
+            bytes_total: j.total,
+            bytes_done: 0,
+            files_total: 0,
+            files_done: 0,
+            consuming: true,
+            moving: false,
+            needs_password: false,
+        },
         JobRecord::Append(j) => Pending {
             id: id.to_string(),
             created,
@@ -103,6 +120,7 @@ pub fn resume(id: &str, password: Option<&str>, progress: &Progress) -> Result<O
         JobRecord::Extract(j) => resume_extract(journal, *j, &steps, password, progress).map(Outcome::Extract),
         JobRecord::Create(j) => crate::write::moving::resume(journal, *j, &steps, password, progress).map(Outcome::Create),
         JobRecord::Append(j) => crate::edit::undo_append(journal, *j).map(|archive| Outcome::Restored { archive }),
+        JobRecord::Pieces(j) => crate::volumes::resume(journal, *j, progress).map(|paths| Outcome::Pieces { paths }),
     }
 }
 
@@ -132,6 +150,8 @@ pub fn discard(id: &str) -> Result<()> {
         }
         JobRecord::Create(j) => crate::write::moving::settle(journal, *j, &steps),
         JobRecord::Append(j) => crate::edit::undo_append(journal, *j).map(|_| ()),
+        // Half a split or join can't be left half: it is finished.
+        JobRecord::Pieces(j) => crate::volumes::resume(journal, *j, &Progress::new()).map(|_| ()),
     }
 }
 

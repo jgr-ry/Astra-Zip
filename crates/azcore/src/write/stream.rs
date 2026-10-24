@@ -110,7 +110,7 @@ impl<W: Write> Write for Encoder<W> {
     }
 }
 
-pub fn write_tar(file: File, collected: Collected, fmt: Format, level: Level, threads: usize, progress: &Progress) -> Result<()> {
+pub fn write_tar<W: Write + Send>(file: W, collected: Collected, fmt: Format, level: Level, threads: usize, progress: &Progress) -> Result<()> {
     let enc = Encoder::new(BufWriter::with_capacity(1 << 20, file), fmt, level, threads)?;
     let mut b = tar::Builder::new(enc);
     b.follow_symlinks(true);
@@ -145,7 +145,7 @@ pub fn write_tar(file: File, collected: Collected, fmt: Format, level: Level, th
     Ok(())
 }
 
-pub fn write_single(file: File, collected: Collected, fmt: Format, level: Level, threads: usize, progress: &Progress) -> Result<()> {
+pub fn write_single<W: Write + Send>(file: W, collected: Collected, fmt: Format, level: Level, threads: usize, progress: &Progress) -> Result<()> {
     let item = &collected.items[0];
     let path = item.path.as_ref().ok_or_else(|| Error::Other("a folder can't be a single-file archive".into()))?;
     let mut enc = Encoder::new(BufWriter::with_capacity(1 << 20, file), fmt, level, threads)?;

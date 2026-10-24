@@ -238,3 +238,24 @@ fn killed_mid_move() {
     // No unfinished archive left behind.
     assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
 }
+
+#[test]
+fn moving_into_pieces_pauses_and_continues() {
+    let _g = serial();
+    journal_dir();
+    let dir = tempfile::tempdir().unwrap();
+    let src = tree(dir.path());
+    let before = snapshot(dir.path());
+    let out = dir.path().join("Partidas.zip");
+    let o = CreateOptions { volume_size: Some(3 << 20), ..opts(&src, &out) };
+    let progress = Progress::new();
+    let w = pause_when_moved(&progress, src.join("mundo.bin"));
+    let _ = create(&o, &progress).unwrap_err();
+    w.join().unwrap();
+    let pending = azcore::journal::pending();
+    let r = resume::resume(&pending[0].id, None, &Progress::new()).unwrap();
+    let resume::Outcome::Create(r) = r else { panic!() };
+    assert!(r.volumes.len() > 3, "{:?}", r.volumes);
+    assert_eq!(r.volumes[0], azcore::volumes::piece(&out, 1));
+    assert_eq!(archive_files(&r.volumes[0], None), before);
+}

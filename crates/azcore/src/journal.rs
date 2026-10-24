@@ -288,6 +288,13 @@ pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
 }
 
+/// One journal folder for all unit tests (the folder is global).
+#[cfg(test)]
+pub(crate) fn test_dir() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| set_dir(tempfile::tempdir().unwrap().keep().join("jobs")));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

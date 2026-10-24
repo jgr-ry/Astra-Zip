@@ -3,7 +3,7 @@
 
 use std::{
     fs::File,
-    io::{BufReader, BufWriter},
+    io::{BufReader, BufWriter, Seek, Write},
     sync::Arc,
 };
 
@@ -71,7 +71,7 @@ fn methods(opts: &CreateOptions, threads_inside: u32, block_bytes: u64, store: b
     m
 }
 
-pub fn write(file: File, collected: Collected, opts: &CreateOptions, threads: usize, progress: &Progress) -> Result<()> {
+pub fn write<W: Write + Seek>(file: W, collected: Collected, opts: &CreateOptions, threads: usize, progress: &Progress) -> Result<()> {
     let mut w = ArchiveWriter::new(BufWriter::with_capacity(1 << 20, file))?;
     let encrypted = opts.password.as_deref().is_some_and(|p| !p.is_empty());
     w.set_encrypt_header(encrypted && opts.encrypt_names);
@@ -170,6 +170,7 @@ pub fn write(file: File, collected: Collected, opts: &CreateOptions, threads: us
         w.set_content_methods(methods(opts, 1, 0, false));
     }
     progress.check()?;
-    w.finish().map_err(Error::from_io)?;
+    // Flushed here: an error writing the last bytes (a full disk) must not be lost in a drop.
+    w.finish().map_err(Error::from_io)?.flush().map_err(Error::from_io)?;
     Ok(())
 }

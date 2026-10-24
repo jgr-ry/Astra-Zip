@@ -121,6 +121,11 @@ impl<W: Write + Seek> ZipOut<W> {
         &mut self.w
     }
 
+    /// The writer, without writing a central directory.
+    pub fn into_writer(self) -> W {
+        self.w
+    }
+
     /// The entries written from the `from`-th on.
     pub fn written_since(&self, from: usize) -> Vec<Written> {
         self.records[from.min(self.records.len())..].iter().map(|r| Written { h: r.h.clone(), offset: r.offset, data_start: r.data_start, raw_crc: r.raw_crc }).collect()

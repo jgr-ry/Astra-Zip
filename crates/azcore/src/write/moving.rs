@@ -14,8 +14,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
+    fs::{self, File},
+    io::{self, BufWriter, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -26,6 +26,7 @@ use super::{collect, CreateOptions, CreateReport, Level};
 use crate::{
     error::{Error, Result},
     journal::{hex, unhex, Journal, Pending},
+    volumes::SplitFile,
     progress::Progress,
     zipw::{
         build::{write_items, Origin, ZipMethod, ZipOptions},
@@ -44,7 +45,7 @@ pub struct CreateJob {
     pub had_password: bool,
     /// Where the finished archive goes.
     pub output: PathBuf,
-    /// The archive being written.
+    /// The archive being written (its pieces when split: `tmp.001`…).
     pub tmp: PathBuf,
     pub bytes: u64,
     pub files: u64,
@@ -191,7 +192,7 @@ struct Mover<'a> {
 }
 
 impl Mover<'_> {
-    fn after(&mut self, out: &mut ZipOut<BufWriter<File>>, origin: Option<&Origin>) -> Result<()> {
+    fn after(&mut self, out: &mut ZipOut<BufWriter<SplitFile>>, origin: Option<&Origin>) -> Result<()> {
         self.pending_bytes += origin.map_or(0, |o| o.size);
         self.pending.push(origin.cloned());
         if self.pending_bytes >= BATCH_BYTES || self.pending.len() >= BATCH_FILES || self.last.elapsed().as_secs() >= 2 {
@@ -200,19 +201,19 @@ impl Mover<'_> {
         Ok(())
     }
 
-    fn commit(&mut self, out: &mut ZipOut<BufWriter<File>>) -> Result<()> {
+    fn commit(&mut self, out: &mut ZipOut<BufWriter<SplitFile>>) -> Result<()> {
         if self.pending.is_empty() {
             return Ok(());
         }
         let end = out.position();
+        let written = out.written_since(self.committed);
         let w = out.writer_mut();
         w.flush().map_err(|e| Error::at(&self.tmp, e))?;
-        w.get_ref().sync_data().map_err(|e| Error::at(&self.tmp, e))?;
-        let written = out.written_since(self.committed);
+        w.get_mut().sync().map_err(|e| Error::at(&self.tmp, e))?;
         if written.len() != self.pending.len() {
             return Err(Error::Other("the archive's entries and the files moved into it don't match".into()));
         }
-        verify(&self.tmp, &written)?;
+        verify(w.get_ref(), &self.tmp, &written)?;
         let recs: Vec<Rec> = written.iter().zip(&self.pending).map(|(w, o)| Rec::new(w, o.as_ref())).collect();
         self.journal.append(&[Step { c: recs, e: end }]).map_err(|e| Error::at(self.journal.side_path("log"), e))?;
         for o in self.pending.drain(..).flatten() {
@@ -230,21 +231,21 @@ impl Mover<'_> {
 }
 
 /// Reads entries back from the archive and checks them against what was written.
-fn verify(tmp: &Path, written: &[Written]) -> Result<()> {
-    let mut f = File::open(tmp).map_err(|e| Error::at(tmp, e))?;
+fn verify(f: &SplitFile, tmp: &Path, written: &[Written]) -> Result<()> {
     let mut buf = vec![0u8; 1 << 20];
     for w in written {
         if w.data_start == 0 {
             continue;
         }
-        f.seek(SeekFrom::Start(w.data_start)).map_err(|e| Error::at(tmp, e))?;
+        let mut at = w.data_start;
         let mut left = w.h.csize;
         let mut crc = crc32fast::Hasher::new();
         while left > 0 {
             let n = left.min(buf.len() as u64) as usize;
-            f.read_exact(&mut buf[..n]).map_err(|e| Error::at(tmp, e))?;
+            f.read_exact_at(at, &mut buf[..n]).map_err(|e| Error::at(tmp, e))?;
             crc.update(&buf[..n]);
             left -= n as u64;
+            at += n as u64;
         }
         if crc.finalize() != w.raw_crc {
             return Err(Error::Corrupt(format!("{}: the archive didn't read back as it was written; the original was kept", String::from_utf8_lossy(&w.h.name))));
@@ -288,22 +289,16 @@ pub(crate) fn create_moving(opts: &CreateOptions, output: &Path, collected: supe
     if crate::journal::dir().is_none() {
         return Err(Error::Unsupported("moving files into an archive (noJournal)".into()));
     }
-    let tmp = {
-        let t = tempfile::Builder::new().prefix(".astrazip-").suffix(".part").tempfile_in(&dir).map_err(|e| Error::at(&dir, e))?;
-        t.into_temp_path().keep().map_err(|e| Error::Other(e.to_string()))?
-    };
+    let tmp = super::temp_base(&dir);
     let dirs: Vec<PathBuf> = collected.items.iter().filter_map(|i| i.dir_path.clone()).collect();
     let (files, bytes) = (collected.files, collected.bytes);
     let record = CreateJob { options: CreateOptions { password: None, ..opts.clone() }, had_password: opts.password.as_deref().is_some_and(|p| !p.is_empty()), output: output.to_path_buf(), tmp: tmp.clone(), bytes, files };
     let journal = match Journal::create(&crate::resume::JobRecord::Create(Box::new(record.clone()))) {
         Ok(Some(j)) => j,
-        Ok(None) => unreachable!("journal folder checked above"),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
-        }
+        Ok(None) => return Err(Error::Unsupported("moving files into an archive (noJournal)".into())),
+        Err(e) => return Err(e),
     };
-    let mut file = OpenOptions::new().write(true).open(&tmp).map_err(|e| Error::at(&tmp, e))?;
+    let mut file = SplitFile::create(&tmp, opts.volume_size).map_err(|e| Error::at(&tmp, e))?;
     if let Some(stub) = stub {
         let mut s = File::open(stub).map_err(|e| Error::at(stub, e))?;
         io::copy(&mut s, &mut file).map_err(|e| Error::at(stub, e))?;
@@ -317,7 +312,7 @@ pub(crate) fn create_moving(opts: &CreateOptions, output: &Path, collected: supe
 fn run(
     journal: Journal,
     job: &CreateJob,
-    mut out: ZipOut<BufWriter<File>>,
+    mut out: ZipOut<BufWriter<SplitFile>>,
     items: Vec<crate::zipw::build::Item>,
     zo: &ZipOptions,
     dirs: Vec<PathBuf>,
@@ -327,7 +322,7 @@ fn run(
 ) -> Result<CreateReport> {
     let mut mover = Mover { journal: &journal, tmp: job.tmp.clone(), committed: already, pending: Vec::new(), pending_bytes: 0, last: Instant::now(), moved: 0, warnings: Vec::new() };
     let res = {
-        let mut after = |o: &mut ZipOut<BufWriter<File>>, origin: Option<&Origin>| mover.after(o, origin);
+        let mut after = |o: &mut ZipOut<BufWriter<SplitFile>>, origin: Option<&Origin>| mover.after(o, origin);
         write_items(&mut out, items, zo, progress, Some(&mut after))
     };
     if let Err(e) = res {
@@ -346,36 +341,25 @@ fn run(
         return Err(e);
     }
     let (moved, warnings) = (mover.moved, std::mem::take(&mut mover.warnings));
-    finish_archive(out, &job.tmp, &job.output, &job.options.comment)?;
+    let volumes = finish_archive(out, &job.tmp, &job.output, &job.options.comment)?;
     journal.finish();
     remove_empty_dirs(dirs);
-    let mut volumes = vec![job.output.clone()];
-    if let Some(size) = job.options.volume_size.filter(|s| *s > 0) {
-        progress.set_phase("split");
-        volumes = crate::volumes::split(&job.output, size, progress)?;
-    }
     let output_bytes = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
     Ok(CreateReport { output: volumes[0].clone(), volumes, files, input_bytes: bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms, moved_files: moved, warnings })
 }
 
-/// Writes the index, flushes, and gives the archive its name.
-fn finish_archive(out: ZipOut<BufWriter<File>>, tmp: &Path, output: &Path, comment: &str) -> Result<()> {
+/// Writes the index, flushes, and gives the archive (or its pieces) its name.
+fn finish_archive(out: ZipOut<BufWriter<SplitFile>>, tmp: &Path, output: &Path, comment: &str) -> Result<Vec<PathBuf>> {
     let w = out.finish(comment.as_bytes()).map_err(|e| Error::at(tmp, e))?;
     let f = w.into_inner().map_err(|e| Error::at(tmp, e.into_error()))?;
-    f.sync_all().map_err(|e| Error::at(tmp, e))?;
-    drop(f);
-    // Pieces of an earlier split of the same name would be read as part of this one.
-    crate::volumes::remove_pieces(output);
-    crate::fsx::rename_durable(tmp, output).map_err(|e| Error::at(output, e))?;
-    crate::util::normal_permissions(output);
-    Ok(())
+    f.finish(output).map_err(|e| Error::at(output, e))
 }
 
 /// Opens the unfinished archive at its last committed point.
-fn reopen(job: &CreateJob, steps: &[serde_json::Value]) -> Result<(ZipOut<BufWriter<File>>, Vec<Rec>)> {
+fn reopen(job: &CreateJob, steps: &[serde_json::Value]) -> Result<(ZipOut<BufWriter<SplitFile>>, Vec<Rec>)> {
     let (recs, end) = committed(steps);
-    let mut f = OpenOptions::new().read(true).write(true).open(&job.tmp).map_err(|e| Error::at(&job.tmp, e))?;
-    let len = f.metadata().map_err(|e| Error::at(&job.tmp, e))?.len();
+    let mut f = SplitFile::open(&job.tmp, job.options.volume_size).map_err(|e| Error::at(&job.tmp, e))?;
+    let len = f.len();
     let end = if recs.is_empty() { end.min(len) } else { end };
     if len < end {
         return Err(Error::Corrupt("the unfinished archive is shorter than its journal says".into()));
@@ -389,7 +373,7 @@ fn reopen(job: &CreateJob, steps: &[serde_json::Value]) -> Result<(ZipOut<BufWri
 
 /// A finished job whose journal outlived it (the power went right after the rename).
 fn already_done(job: &CreateJob) -> bool {
-    !job.tmp.exists() && job.output.exists()
+    SplitFile::open(&job.tmp, job.options.volume_size).is_err() && (job.output.exists() || crate::volumes::piece(&job.output, 1).exists())
 }
 
 pub(crate) fn resume(journal: Journal, job: CreateJob, steps: &[serde_json::Value], password: Option<&str>, progress: &Progress) -> Result<CreateReport> {
@@ -459,8 +443,9 @@ pub(crate) fn settle(journal: Journal, job: CreateJob, steps: &[serde_json::Valu
     let (out, recs) = reopen(&job, steps)?;
     if recs.is_empty() {
         // Nothing was moved: nothing to keep.
-        drop(out);
-        let _ = fs::remove_file(&job.tmp);
+        if let Ok(f) = out.into_writer().into_inner() {
+            f.discard();
+        }
         journal.finish();
         return Ok(());
     }
