@@ -65,7 +65,8 @@ fn globs(patterns: &[String]) -> Result<GlobSet> {
 /// level; `skip` holds paths never to include (the archive being written).
 pub fn collect(sources: &[PathBuf], exclude: &[String], root: Option<&str>, skip: &[PathBuf], progress: &Progress) -> Result<Collected> {
     let set = globs(exclude)?;
-    let skip: Vec<PathBuf> = skip.iter().map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect();
+    // Nor the job journals (they may live inside a folder being compressed).
+    let skip: Vec<PathBuf> = skip.iter().cloned().chain(crate::journal::dir()).map(|p| fs::canonicalize(&p).unwrap_or(p)).collect();
     let mut out = Collected { items: Vec::new(), files: 0, bytes: 0 };
     let prefix = root.map(crate::entry::normalize_path).filter(|r| !r.is_empty());
     if let Some(r) = &prefix {
@@ -88,7 +89,9 @@ fn now() -> i64 {
 
 fn walk(path: &Path, name: &str, set: &GlobSet, skip: &[PathBuf], out: &mut Collected, progress: &Progress) -> Result<()> {
     progress.check()?;
-    if set.is_match(name) || set.is_match(name.rsplit('/').next().unwrap_or(name)) {
+    let leaf = name.rsplit('/').next().unwrap_or(name);
+    // Astra Zip's own unfinished files (archives being written, parts) never go in.
+    if leaf.starts_with(".astrazip-") || set.is_match(name) || set.is_match(leaf) {
         return Ok(());
     }
     let link_meta = fs::symlink_metadata(path).map_err(|e| Error::at(path, e))?;

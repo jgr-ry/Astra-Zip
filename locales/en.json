@@ -24,6 +24,7 @@
   "whatsNew": {
     "v0_3_0": [
       "Extract without needing twice the space: with “Save space”, the archive empties as it is extracted (ZIP, 7z and multi-part RAR) and is deleted at the end.",
+      "“Save space” is optional and off by default: a normal extraction never touches or deletes your archive. If you stop halfway, what is left is still a valid archive. TAR works too now.",
       "Compress without needing twice the space: “Move into the archive” deletes each original as soon as its copy is saved and checked.",
       "If the computer turns off, crashes or the disk fills up, the job picks up where it stopped: it appears on Home with a Continue button.",
       ".001, .002… parts are made, split and joined without an extra copy, and adding files to a big ZIP no longer rewrites all of it."

@@ -236,6 +236,70 @@ impl SevenZReader {
     }
 }
 
+impl SevenZReader {
+    /// Writes the files `kept` (entry indices) into a new 7z, decoding them
+    /// from this (possibly half used up) archive: what is left after a
+    /// space-saving job stops, as a normal archive. Returns damaged files.
+    pub(crate) fn repack_into<W: std::io::Write + std::io::Seek + Send>(&self, kept: &[usize], out: W) -> Result<Vec<String>> {
+        use sevenz_rust2::ArchiveWriter;
+        let mut w = ArchiveWriter::new(out)?;
+        let opts = crate::write::CreateOptions { password: self.password.clone(), level: crate::write::Level::Normal, ..Default::default() };
+        w.set_content_methods(crate::write::sevenz_methods(&opts, 1, 0, false));
+        w.set_encrypt_header(self.encrypted_names && self.password.is_some());
+        let files = &self.archive.files;
+        let mut wanted = vec![false; files.len()];
+        for &i in kept {
+            let Some(f) = files.get(i) else { continue };
+            if f.has_stream && f.size > 0 {
+                wanted[i] = true;
+            } else {
+                let mut e = f.clone();
+                e.size = 0;
+                e.has_stream = false;
+                w.push_archive_entry::<io::Empty>(e, None)?;
+            }
+        }
+        /// A damaged stream ends where it breaks instead of failing the whole archive.
+        struct Lenient<'a> {
+            r: &'a mut dyn Read,
+            broken: bool,
+        }
+        impl Read for Lenient<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.broken {
+                    return Ok(0);
+                }
+                match self.r.read(buf) {
+                    Ok(n) => Ok(n),
+                    Err(e) if crate::error::is_cancel(&e) => Err(e),
+                    Err(_) => {
+                        self.broken = true;
+                        Ok(0)
+                    }
+                }
+            }
+        }
+        let writer = Mutex::new(w);
+        let damaged_now: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let progress = Progress::new();
+        let damaged = self.for_wanted(&wanted, 1, None, &progress, |idx, r| {
+            let mut e = files[idx].clone();
+            e.has_crc = false;
+            let mut lr = Lenient { r, broken: false };
+            writer.lock().push_archive_entry(e, Some(&mut lr)).map_err(Error::from)?;
+            if lr.broken {
+                damaged_now.lock().push(files[idx].name.clone());
+            }
+            Ok(())
+        })?;
+        let mut w = writer.into_inner().finish().map_err(Error::from_io)?;
+        w.flush().map_err(Error::from_io)?;
+        let mut out = damaged_now.into_inner();
+        out.extend(damaged.into_iter().map(|(n, _)| n));
+        Ok(out)
+    }
+}
+
 fn pretty_method(name: &str) -> String {
     match name {
         "LZMA2" | "LZMA" | "BZIP2" | "PPMD" | "ZSTD" | "LZ4" | "COPY" | "DEFLATE" | "BROTLI" => {
@@ -304,6 +368,10 @@ impl Reader for SevenZReader {
         let damaged = self.for_wanted(&wanted, ctx.threads, ctx.order, ctx.progress, |idx, r| write_file(plan.get(idx).expect("planned"), r, ctx))?;
         ctx.report.lock().warnings.extend(damaged.into_iter().map(|(name, m)| format!("{name}: {m}")));
         Ok(())
+    }
+
+    fn password(&self) -> Option<String> {
+        self.password.clone()
     }
 
     fn consume_units(&self) -> std::result::Result<super::consume::Parts, super::consume::Reason> {

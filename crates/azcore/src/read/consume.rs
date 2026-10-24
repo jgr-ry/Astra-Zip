@@ -85,7 +85,9 @@ impl Layout {
     /// The most extra disk space the job should need at any moment: what is
     /// written but not yet released, at its worst, plus some slack for the
     /// files in flight.
-    pub fn peak(&self, order: &[usize]) -> u64 {
+    /// Replays the job unit by unit (as HatchZip's check does) and returns
+    /// the worst moment; `threads` units can be in flight at once.
+    pub fn peak(&self, order: &[usize], threads: usize) -> u64 {
         let mut balance: i128 = 0;
         let mut worst: i128 = 0;
         for &u in order {
@@ -94,8 +96,12 @@ impl Layout {
             worst = worst.max(balance + unit.size as i128);
             balance += unit.size as i128 - packed as i128;
         }
-        // Files done but not yet flushed and released (the journal batches them).
-        worst.max(0) as u64 + (256 << 20)
+        // Other units being written at the same time, and files done but
+        // not yet flushed and released (the journal holds at most 256 MB back).
+        let mut sizes: Vec<u64> = self.units.iter().map(|u| u.size).collect();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        let in_flight: u64 = sizes.iter().skip(1).take(threads.saturating_sub(1)).sum();
+        worst.max(0) as u64 + in_flight + (256 << 20)
     }
 
     /// The order units should come out in (Truncate: from the end backwards).
@@ -183,6 +189,10 @@ pub(crate) fn zip_units(src: &Arc<Source>, entries: &[Entry]) -> Result<Parts, R
         if data.checked_add(e.h.csize).is_none_or(|d| d > end) {
             return Err("layout");
         }
+        // Two entries sharing one local header: a crafted archive; not touched.
+        if units.contains_key(&e.offset) {
+            return Err("layout");
+        }
         let u = units.entry(e.offset).or_insert_with(|| Unit { ranges: vec![(e.offset, end)], members: Vec::new(), volume: None, size: 0 });
         u.members.push(i);
         u.size += e.h.usize;
@@ -233,7 +243,8 @@ pub(crate) fn sevenz_units(a: &sevenz_rust2::Archive, len: u64) -> Result<Parts,
 
 pub(crate) fn build(mode: ConsumeMode, volumes: Vec<(PathBuf, u64)>, parts: Parts) -> Result<Layout, Reason> {
     let (units, keep, tail) = parts;
-    let tail = if mode == ConsumeMode::Truncate { tail } else { Vec::new() };
+    // The index is saved in every mode: whatever happens to the archive, the
+    // job can always read it (and rebuild a valid archive from what is left).
     let layout = Layout { mode, volumes, units, keep, tail };
     if !layout.check() {
         return Err("layout");
@@ -278,9 +289,9 @@ pub(crate) fn load_tail(path: &Path) -> io::Result<Vec<(u64, Vec<u8>)>> {
     let mut i = 0;
     while i + 16 <= data.len() {
         let at = u64::from_le_bytes(data[i..i + 8].try_into().unwrap());
-        let n = u64::from_le_bytes(data[i + 8..i + 16].try_into().unwrap()) as usize;
+        let n = usize::try_from(u64::from_le_bytes(data[i + 8..i + 16].try_into().unwrap())).unwrap_or(usize::MAX);
         i += 16;
-        if i + n > data.len() {
+        if n > data.len() - i {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "saved archive index is damaged"));
         }
         out.push((at, data[i..i + n].to_vec()));
@@ -434,6 +445,7 @@ impl Releaser {
         self.of_entry.keys().copied().collect()
     }
 
+
     fn handle(&mut self, v: usize) -> io::Result<&File> {
         if self.handles[v].is_none() {
             let f = OpenOptions::new().write(true).open(&self.layout.volumes[v].0)?;
@@ -556,18 +568,22 @@ impl Releaser {
         if self.layout.mode != ConsumeMode::Volumes {
             return;
         }
+        // Only from the first part on, in order: UnRAR can't step over a
+        // missing part, and a continued job opens the set at its first part.
         for u in 0..self.layout.units.len() {
-            if !self.released[u] {
-                continue;
-            }
             let Some(v) = self.layout.units[u].volume else { continue };
             if self.deleted[v] {
                 continue;
+            }
+            if !self.released[u] {
+                break;
             }
             let p = &self.layout.volumes[v].0;
             if std::fs::remove_file(p).is_ok() || !p.exists() {
                 self.deleted[v] = true;
                 self.freed_bytes += self.layout.volumes[v].1;
+            } else {
+                break;
             }
         }
     }
@@ -624,7 +640,8 @@ mod tests {
             tail: vec![],
         };
         // Unit 1 first (from the end): +100 written, then 50 freed, then +100.
-        assert_eq!(layout.peak(&layout.order()), 150 + (256 << 20));
+        assert_eq!(layout.peak(&layout.order(), 1), 150 + (256 << 20));
+        assert_eq!(layout.peak(&layout.order(), 2), 250 + (256 << 20));
         assert_eq!(layout.entry_order(), vec![1, 0]);
     }
 }

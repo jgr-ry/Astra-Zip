@@ -212,16 +212,20 @@ fn paused_rar_set_continues_from_its_remaining_parts() {
         let dest = sub.join("out");
         let progress = Progress::new();
         let p = progress.clone();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let st = stop.clone();
         let w = std::thread::spawn(move || {
             // Pause about halfway (UnRAR checks between files).
-            while p.snapshot().files_done < 6 {
+            while p.snapshot().files_done < 6 && !st.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::yield_now();
             }
             p.cancel();
         });
         let mut a = Archive::open(&vols[0], None).unwrap();
-        let err = a.extract(&ExtractOptions { dest: dest.clone(), save_space: true, overwrite: Overwrite::Rename, ..Default::default() }, None, &progress).unwrap_err();
+        let res = a.extract(&ExtractOptions { dest: dest.clone(), save_space: true, overwrite: Overwrite::Rename, ..Default::default() }, None, &progress);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         w.join().unwrap();
+        let err = res.unwrap_err();
         drop(a);
         assert!(matches!(err, azcore::Error::Paused), "{err:?}");
         assert!(!vols[0].exists());

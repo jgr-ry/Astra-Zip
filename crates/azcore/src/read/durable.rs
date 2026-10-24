@@ -38,6 +38,8 @@ pub(crate) struct Written {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub path: PathBuf,
     pub bytes: u64,
+    /// Nothing to flush but the folder entry (a symbolic link).
+    pub meta: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -103,7 +105,7 @@ fn work(rx: Receiver<Written>, journal: Arc<Journal>, mut releaser: Option<Relea
         if error.is_none() {
             match flush(&batch) {
                 Ok(()) => {
-                    let done: Vec<usize> = batch.iter().filter(|w| w.file.is_some()).map(|w| w.index).collect();
+                    let done: Vec<usize> = batch.iter().filter(|w| w.file.is_some() || w.meta).map(|w| w.index).collect();
                     match journal.append(&[DoneStep { d: &done }]) {
                         Ok(()) => {
                             if let Some(r) = releaser.as_mut() {
@@ -132,12 +134,25 @@ fn work(rx: Receiver<Written>, journal: Arc<Journal>, mut releaser: Option<Relea
 fn flush(batch: &[Written]) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     if batch.len() > 8 {
-        // One call flushes the whole file system: far cheaper than one per file.
-        use std::os::fd::AsRawFd;
-        if let Some(f) = batch.iter().find_map(|w| w.file.as_ref()) {
-            if unsafe { libc::syncfs(f.as_raw_fd()) } == 0 {
-                return Ok(());
+        // One call per file system flushes all of it: far cheaper than one
+        // per file. Grouped by device, as a destination can span several.
+        use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+        let mut devices: std::collections::HashMap<u64, File> = std::collections::HashMap::new();
+        let mut all = true;
+        for w in batch {
+            let handle = match &w.file {
+                Some(f) => f.try_clone().ok(),
+                None => w.path.parent().and_then(|d| File::open(d).ok()),
+            };
+            match handle.and_then(|h| h.metadata().ok().map(|m| (m.dev(), h))) {
+                Some((dev, h)) => {
+                    devices.entry(dev).or_insert(h);
+                }
+                None => all = false,
             }
+        }
+        if all && devices.values().all(|f| unsafe { libc::syncfs(f.as_raw_fd()) } == 0) {
+            return Ok(());
         }
     }
     let files: Vec<&File> = batch.iter().filter_map(|w| w.file.as_ref()).collect();

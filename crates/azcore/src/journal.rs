@@ -104,9 +104,20 @@ impl JobLock {
         #[cfg(unix)]
         let file = {
             use std::os::fd::AsRawFd;
+            use std::os::unix::fs::MetadataExt;
             let f = OpenOptions::new().write(true).create(true).truncate(false).open(path).map_err(|e| Error::at(path, e))?;
             if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
                 return Err(Error::Busy);
+            }
+            // The holder may have removed the file between our open and our
+            // lock: then we hold a lock nobody else sees. Take it again.
+            let same = match (f.metadata(), fs::metadata(path)) {
+                (Ok(a), Ok(b)) => a.ino() == b.ino() && a.dev() == b.dev(),
+                _ => false,
+            };
+            if !same {
+                drop(f);
+                return JobLock::take(path);
             }
             f
         };
@@ -133,7 +144,9 @@ impl Drop for JobLock {
 pub struct Journal {
     pub id: String,
     dir: PathBuf,
-    log: Mutex<File>,
+    /// The log, and the length of its last complete line (None once a write
+    /// failed and couldn't be cut back: nothing more is written).
+    log: Mutex<(File, Option<u64>)>,
     _lock: JobLock,
 }
 
@@ -160,7 +173,7 @@ impl Journal {
         let log = OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e| Error::at(&log_path, e))?;
         // The record last: a job is listed only once it is complete.
         write_atomic(&dir.join(format!("{id}.json")), &json).map_err(|e| Error::at(&dir, e))?;
-        Ok(Some(Journal { id, dir, log: Mutex::new(log), _lock: lock }))
+        Ok(Some(Journal { id, dir, log: Mutex::new((log, Some(0))), _lock: lock }))
     }
 
     /// Takes over an interrupted job: its record and every step logged so far.
@@ -181,7 +194,7 @@ impl Journal {
         log.set_len(good).map_err(|e| Error::at(&log_path, e))?;
         drop(log);
         let log = OpenOptions::new().append(true).open(&log_path).map_err(|e| Error::at(&log_path, e))?;
-        Ok((Journal { id: id.to_string(), dir, log: Mutex::new(log), _lock: lock }, env.job, steps.0))
+        Ok((Journal { id: id.to_string(), dir, log: Mutex::new((log, Some(good))), _lock: lock }, env.job, steps.0))
     }
 
     /// Appends steps and returns only once they are on the disk.
@@ -194,9 +207,21 @@ impl Journal {
             serde_json::to_writer(&mut buf, s).map_err(io::Error::other)?;
             buf.push(b'\n');
         }
-        let mut f = self.log.lock();
-        f.write_all(&buf)?;
-        f.sync_data()
+        let mut g = self.log.lock();
+        let (f, good) = &mut *g;
+        let Some(len) = *good else { return Err(io::Error::other("the job journal can't be written any more")) };
+        match f.write_all(&buf).and_then(|_| f.sync_data()) {
+            Ok(()) => {
+                *good = Some(len + buf.len() as u64);
+                Ok(())
+            }
+            Err(e) => {
+                // A half line must not glue onto the next one: cut it off,
+                // or stop writing at all.
+                *good = f.set_len(len).and_then(|_| f.sync_data()).ok().map(|_| len);
+                Err(e)
+            }
+        }
     }
 
     pub fn side_path(&self, ext: &str) -> PathBuf {
@@ -295,7 +320,7 @@ pub(crate) fn hex(b: &[u8]) -> String {
 }
 
 pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if s.len() % 2 != 0 || !s.is_ascii() {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()

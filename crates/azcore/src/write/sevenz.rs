@@ -51,7 +51,7 @@ fn entry_for(item: &CollectedItem) -> ArchiveEntry {
     e
 }
 
-fn methods(opts: &CreateOptions, threads_inside: u32, block_bytes: u64, store: bool) -> Vec<EncoderConfiguration> {
+pub(crate) fn methods(opts: &CreateOptions, threads_inside: u32, block_bytes: u64, store: bool) -> Vec<EncoderConfiguration> {
     let mut m: Vec<EncoderConfiguration> = Vec::new();
     if let Some(pw) = opts.password.as_deref().filter(|p| !p.is_empty()) {
         let mut aes = AesEncoderOptions::new(Password::from(pw));

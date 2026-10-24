@@ -222,8 +222,13 @@ enum Cmd {
         #[arg(short, long)]
         password: Option<String>,
     },
-    /// Settle an interrupted job without continuing it (nothing is lost)
-    Discard { id: String },
+    /// Stop an interrupted job here without losing anything (a used-up
+    /// archive becomes a normal one with what is left)
+    Discard {
+        id: String,
+        #[arg(short, long)]
+        password: Option<String>,
+    },
 }
 
 fn parse_size(s: &str) -> Result<u64, String> {
@@ -525,7 +530,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             let r = with_progress(json, |p| azcore::resume::resume(&id, password.as_deref(), p))?;
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         }
-        Cmd::Discard { id } => azcore::resume::discard(&id)?,
+        Cmd::Discard { id, password } => azcore::resume::discard(&id, password.as_deref())?,
         Cmd::Bench => {
             let r = with_progress(json, azcore::benchmark)?;
             if json {

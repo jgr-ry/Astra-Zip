@@ -49,6 +49,16 @@ pub struct CreateJob {
     pub tmp: PathBuf,
     pub bytes: u64,
     pub files: u64,
+    /// The self-extractor in front of the ZIP (its length).
+    #[serde(default)]
+    pub prefix: u64,
+}
+
+/// The archive is complete and is getting its name: `n` pieces, named after `o`.
+#[derive(Serialize, Deserialize)]
+struct Finishing {
+    f: usize,
+    o: PathBuf,
 }
 
 /// One committed entry in the journal.
@@ -250,8 +260,59 @@ fn verify(f: &SplitFile, tmp: &Path, written: &[Written]) -> Result<()> {
         if crc.finalize() != w.raw_crc {
             return Err(Error::Corrupt(format!("{}: the archive didn't read back as it was written; the original was kept", String::from_utf8_lossy(&w.h.name))));
         }
+        // And unpacked again, against the original's own checksum.
+        if w.h.flags & 1 == 0 && w.h.usize > 0 {
+            let raw = Range { f, at: w.data_start, left: w.h.csize };
+            let mut sink = Crc(crc32fast::Hasher::new(), 0);
+            let res = match w.h.method {
+                crate::zipw::METHOD_STORE => io::copy(&mut io::BufReader::new(raw), &mut sink).map(|_| ()),
+                crate::zipw::METHOD_DEFLATE => io::copy(&mut flate2::bufread::DeflateDecoder::new(io::BufReader::new(raw)), &mut sink).map(|_| ()),
+                crate::zipw::METHOD_ZSTD => zstd::stream::read::Decoder::new(raw).and_then(|mut d| io::copy(&mut d, &mut sink).map(|_| ())),
+                _ => {
+                    sink = Crc(crc32fast::Hasher::new(), u64::MAX);
+                    Ok(())
+                }
+            };
+            let checked = sink.1 != u64::MAX;
+            if checked && (res.is_err() || sink.1 != w.h.usize || sink.0.finalize() != w.h.crc) {
+                return Err(Error::Corrupt(format!("{}: the archive's copy doesn't unpack to the original; the original was kept", String::from_utf8_lossy(&w.h.name))));
+            }
+        }
     }
     Ok(())
+}
+
+/// Reads `left` bytes of the archive being written, from `at`.
+struct Range<'a> {
+    f: &'a SplitFile,
+    at: u64,
+    left: u64,
+}
+
+impl io::Read for Range<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = (self.left.min(buf.len() as u64)) as usize;
+        if n == 0 {
+            return Ok(0);
+        }
+        self.f.read_exact_at(self.at, &mut buf[..n])?;
+        self.at += n as u64;
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
+struct Crc(crc32fast::Hasher, u64);
+
+impl Write for Crc {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.0.update(b);
+        self.1 += b.len() as u64;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Deletes an original that is still exactly what went into the archive.
@@ -292,16 +353,19 @@ pub(crate) fn create_moving(opts: &CreateOptions, output: &Path, collected: supe
     let tmp = super::temp_base(&dir);
     let dirs: Vec<PathBuf> = collected.items.iter().filter_map(|i| i.dir_path.clone()).collect();
     let (files, bytes) = (collected.files, collected.bytes);
-    let record = CreateJob { options: CreateOptions { password: None, ..opts.clone() }, had_password: opts.password.as_deref().is_some_and(|p| !p.is_empty()), output: output.to_path_buf(), tmp: tmp.clone(), bytes, files };
+    let record = CreateJob { options: CreateOptions { password: None, ..opts.clone() }, had_password: opts.password.as_deref().is_some_and(|p| !p.is_empty()), output: output.to_path_buf(), tmp: tmp.clone(), bytes, files, prefix: 0 };
     let journal = match Journal::create(&crate::resume::JobRecord::Create(Box::new(record.clone()))) {
         Ok(Some(j)) => j,
         Ok(None) => return Err(Error::Unsupported("moving files into an archive (noJournal)".into())),
         Err(e) => return Err(e),
     };
     let mut file = SplitFile::create(&tmp, opts.volume_size).map_err(|e| Error::at(&tmp, e))?;
+    let mut record = record;
     if let Some(stub) = stub {
         let mut s = File::open(stub).map_err(|e| Error::at(stub, e))?;
-        io::copy(&mut s, &mut file).map_err(|e| Error::at(stub, e))?;
+        record.prefix = io::copy(&mut s, &mut file).map_err(|e| Error::at(stub, e))?;
+        // Where an empty archive starts, should the job be continued.
+        journal.append(&[Step { c: Vec::new(), e: record.prefix }]).map_err(Error::from_io)?;
     }
     let out = ZipOut::new(BufWriter::with_capacity(1 << 20, file))?;
     let zo = zip_options(opts, opts.password.as_deref(), threads);
@@ -341,18 +405,40 @@ fn run(
         return Err(e);
     }
     let (moved, warnings) = (mover.moved, std::mem::take(&mut mover.warnings));
-    let volumes = finish_archive(out, &job.tmp, &job.output, &job.options.comment)?;
+    let volumes = finish_archive(&journal, out, job)?;
     journal.finish();
     remove_empty_dirs(dirs);
     let output_bytes = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
     Ok(CreateReport { output: volumes[0].clone(), volumes, files, input_bytes: bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms, moved_files: moved, warnings })
 }
 
-/// Writes the index, flushes, and gives the archive (or its pieces) its name.
-fn finish_archive(out: ZipOut<BufWriter<SplitFile>>, tmp: &Path, output: &Path, comment: &str) -> Result<Vec<PathBuf>> {
-    let w = out.finish(comment.as_bytes()).map_err(|e| Error::at(tmp, e))?;
-    let f = w.into_inner().map_err(|e| Error::at(tmp, e.into_error()))?;
-    f.finish(output).map_err(|e| Error::at(output, e))
+/// Writes the index, flushes, and gives the archive (or its pieces) its
+/// name, recording first how many pieces get which name (a crash halfway
+/// through the renames is completed from that).
+fn finish_archive(journal: &Journal, out: ZipOut<BufWriter<SplitFile>>, job: &CreateJob) -> Result<Vec<PathBuf>> {
+    let tmp = &job.tmp;
+    let w = out.finish(job.options.comment.as_bytes()).map_err(|e| Error::at(tmp, e))?;
+    let mut f = w.into_inner().map_err(|e| Error::at(tmp, e.into_error()))?;
+    f.sync().map_err(|e| Error::at(tmp, e))?;
+    // A file that took the name since the job started is never replaced.
+    let taken = |p: &Path| p.exists() || crate::volumes::piece(p, 1).exists();
+    let output = if !job.options.overwrite && taken(&job.output) { super::unique_output(&job.output, taken) } else { job.output.clone() };
+    journal.append(&[Finishing { f: f.piece_count(), o: output.clone() }]).map_err(Error::from_io)?;
+    f.finish(&output).map_err(|e| Error::at(&output, e))
+}
+
+/// A crash while the pieces were getting their names: finish the renames.
+fn complete_finish(job: &CreateJob, steps: &[serde_json::Value]) -> Option<Result<Vec<PathBuf>>> {
+    let fin = steps.iter().rev().find_map(|s| serde_json::from_value::<Finishing>(s.clone()).ok())?;
+    let names = SplitFile::final_names(&job.tmp, job.options.volume_size, fin.f, &fin.o);
+    for (from, to) in &names {
+        if from.exists() {
+            if let Err(e) = crate::fsx::rename_durable(from, to) {
+                return Some(Err(Error::at(to, e)));
+            }
+        }
+    }
+    Some(Ok(names.into_iter().map(|(_, to)| to).collect()))
 }
 
 /// Opens the unfinished archive at its last committed point.
@@ -360,7 +446,7 @@ fn reopen(job: &CreateJob, steps: &[serde_json::Value]) -> Result<(ZipOut<BufWri
     let (recs, end) = committed(steps);
     let mut f = SplitFile::open(&job.tmp, job.options.volume_size).map_err(|e| Error::at(&job.tmp, e))?;
     let len = f.len();
-    let end = if recs.is_empty() { end.min(len) } else { end };
+    let end = end.max(job.prefix);
     if len < end {
         return Err(Error::Corrupt("the unfinished archive is shorter than its journal says".into()));
     }
@@ -371,16 +457,12 @@ fn reopen(job: &CreateJob, steps: &[serde_json::Value]) -> Result<(ZipOut<BufWri
     Ok((ZipOut::resume(BufWriter::with_capacity(1 << 20, f), end, entries), recs))
 }
 
-/// A finished job whose journal outlived it (the power went right after the rename).
-fn already_done(job: &CreateJob) -> bool {
-    SplitFile::open(&job.tmp, job.options.volume_size).is_err() && (job.output.exists() || crate::volumes::piece(&job.output, 1).exists())
-}
-
 pub(crate) fn resume(journal: Journal, job: CreateJob, steps: &[serde_json::Value], password: Option<&str>, progress: &Progress) -> Result<CreateReport> {
-    if already_done(&job) {
+    if let Some(done) = complete_finish(&job, steps) {
+        let volumes = done?;
         journal.finish();
-        let len = fs::metadata(&job.output).map(|m| m.len()).unwrap_or(0);
-        return Ok(CreateReport { output: job.output.clone(), volumes: vec![job.output.clone()], files: job.files, input_bytes: job.bytes, output_bytes: len, elapsed_ms: 0, moved_files: 0, warnings: Vec::new() });
+        let len = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
+        return Ok(CreateReport { output: volumes[0].clone(), volumes, files: job.files, input_bytes: job.bytes, output_bytes: len, elapsed_ms: 0, moved_files: 0, warnings: Vec::new() });
     }
     if job.had_password && password.is_none_or(str::is_empty) {
         return Err(Error::PasswordRequired);
@@ -436,7 +518,8 @@ pub(crate) fn resume(journal: Journal, job: CreateJob, steps: &[serde_json::Valu
 
 /// Finishes the archive with what it holds; originals not moved yet stay.
 pub(crate) fn settle(journal: Journal, job: CreateJob, steps: &[serde_json::Value]) -> Result<()> {
-    if already_done(&job) {
+    if let Some(done) = complete_finish(&job, steps) {
+        done?;
         journal.finish();
         return Ok(());
     }
@@ -449,7 +532,7 @@ pub(crate) fn settle(journal: Journal, job: CreateJob, steps: &[serde_json::Valu
         journal.finish();
         return Ok(());
     }
-    finish_archive(out, &job.tmp, &job.output, &job.options.comment)?;
+    finish_archive(&journal, out, &job)?;
     // Originals the crash left behind after their commit.
     let names: HashSet<String> = recs.iter().map(Rec::name).collect();
     let sources: Vec<PathBuf> = job.options.sources.iter().filter(|s| fs::symlink_metadata(s).is_ok()).cloned().collect();

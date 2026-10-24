@@ -24,6 +24,7 @@
   "whatsNew": {
     "v0_3_0": [
       "Extraia sem precisar do dobro do espaço: com «Poupar espaço», o arquivo esvazia-se durante a extração (ZIP, 7z e RAR em partes) e é eliminado no fim.",
+      "«Poupar espaço» é opcional e vem desligado: extrair normalmente nunca toca nem apaga o seu arquivo. Se parar a meio, o que resta continua a ser um arquivo válido. Agora também com TAR.",
       "Comprima sem precisar do dobro do espaço: «Mover para o arquivo» elimina cada original assim que a sua cópia está guardada e verificada.",
       "Se o computador se desligar, bloquear ou o disco encher, a tarefa continua onde parou: aparece no Início com o botão Continuar.",
       "As partes .001, .002… são criadas, divididas e juntas sem cópia extra, e adicionar ficheiros a um ZIP grande já não o reescreve todo."

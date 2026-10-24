@@ -274,15 +274,26 @@ mod imp {
                             }
                             Err(e) => {
                                 let err = map(e);
-                                if !ctx.keep_broken {
+                                let corrupt = matches!(err, Error::Corrupt(_));
+                                if ctx.keep_broken && corrupt {
+                                    if let Some(part) = &part {
+                                        let _ = fs::rename(part, &t.path);
+                                    }
+                                } else {
                                     let _ = fs::remove_file(&write_to);
-                                } else if let Some(part) = &part {
-                                    let _ = fs::rename(part, &t.path);
                                 }
-                                return Err(match err {
+                                let err = match err {
                                     Error::Corrupt(_) => Error::Corrupt(format!("{}: CRC error", t.archive_path)),
                                     e => e,
-                                });
+                                };
+                                // Saving space: the damaged file and everything after it stay
+                                // in the parts left (UnRAR can't go on past it); the job ends
+                                // there instead of failing on it again at every attempt.
+                                if corrupt && ctx.order.is_some() {
+                                    ctx.report.lock().warnings.push(err.to_string());
+                                    return Ok(());
+                                }
+                                return Err(err);
                             }
                         }
                     }

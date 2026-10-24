@@ -169,7 +169,12 @@ fn edit_zip(path: &Path, ops: &[EditOp], opts: &EditOptions, progress: &Progress
     let kept: u64 = items.iter().filter_map(|i| if let ItemData::Raw(_, e) = &i.data { Some(e.h.csize) } else { None }).sum();
     let garbage = all_bytes.saturating_sub(kept);
     let room_for_rewrite = crate::fsx::free_space(dir).is_none_or(|free| free > src.len() + total);
-    if append_only && crate::journal::dir().is_some() && (garbage <= src.len() / 10 || !room_for_rewrite) {
+    // Every entry must lie before the old index (it gets overwritten).
+    let all_before = items.iter().all(|i| match &i.data {
+        ItemData::Raw(_, e) => raw::local_data(&src, e).is_ok_and(|(d, _)| d.checked_add(e.h.csize).is_some_and(|end| end <= cd_start)),
+        _ => true,
+    });
+    if append_only && all_before && crate::journal::dir().is_some() && (garbage <= src.len() / 10 || !room_for_rewrite) {
         let in_order = items.iter().take_while(|i| matches!(i.data, ItemData::Raw(..))).count();
         if items[in_order..].iter().all(|i| !matches!(i.data, ItemData::Raw(..))) {
             let (old, new): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| matches!(i.data, ItemData::Raw(..)));
@@ -202,7 +207,7 @@ fn edit_zip(path: &Path, ops: &[EditOp], opts: &EditOptions, progress: &Progress
 fn append_in_place(path: &Path, cd_start: u64, old: Vec<(crate::zipw::Header, u64)>, new: Vec<Item>, zo: &ZipOptions, progress: &Progress) -> Result<()> {
     use std::io::{Seek, SeekFrom, Write};
     let len = fs::metadata(path).map_err(|e| Error::at(path, e))?.len();
-    let job = AppendJob { archive: path.to_path_buf(), cd_start, len };
+    let job = AppendJob { archive: path.to_path_buf(), cd_start, len, id: crate::fsx::file_id(path) };
     let journal = crate::journal::Journal::create(&crate::resume::JobRecord::Append(Box::new(job.clone())))?.ok_or_else(|| Error::Other("no journal folder".into()))?;
     let tail_path = journal.side_path("tail");
     {
@@ -227,6 +232,8 @@ fn append_in_place(path: &Path, cd_start: u64, old: Vec<(crate::zipw::Header, u6
     })();
     match res {
         Ok(()) => {
+            // Done: a crash from here on must not undo it.
+            let _ = journal.append(&[serde_json::json!({ "done": true })]);
             journal.finish();
             Ok(())
         }
@@ -383,10 +390,21 @@ pub struct AppendJob {
     /// Where the old central directory started, and the old length.
     pub cd_start: u64,
     pub len: u64,
+    #[serde(default)]
+    pub id: Option<(u64, u64)>,
 }
 
-/// An append that didn't finish is undone: the archive is as it was.
-pub(crate) fn undo_append(journal: crate::journal::Journal, j: AppendJob) -> Result<PathBuf> {
+/// An append that didn't finish is undone: the archive is as it was. One
+/// that finished (only its journal was left) is kept as it is.
+pub(crate) fn undo_append(journal: crate::journal::Journal, j: AppendJob, steps: &[serde_json::Value]) -> Result<PathBuf> {
+    if steps.iter().any(|s| s.get("done").is_some()) {
+        journal.finish();
+        return Ok(j.archive);
+    }
+    let now = fs::metadata(&j.archive).map_err(|e| Error::at(&j.archive, e))?;
+    if j.id.is_some() && crate::fsx::file_id(&j.archive) != j.id || now.len() < j.cd_start {
+        return Err(Error::Other(format!("{} is not the file the interrupted edit was changing; it was left untouched", j.archive.display())));
+    }
     restore(&j, &journal.side_path("tail"))?;
     journal.finish();
     Ok(j.archive)
@@ -407,7 +425,7 @@ mod tests {
         crate::create(&CreateOptions { output: zip.clone(), sources: vec![src.clone()], ..Default::default() }, &Progress::new()).unwrap();
         let original = fs::read(&zip).unwrap();
         let (_, _, cd_start) = raw::read_central_full(&Source::open(&zip).unwrap()).unwrap();
-        let job = AppendJob { archive: zip.clone(), cd_start, len: original.len() as u64 };
+        let job = AppendJob { archive: zip.clone(), cd_start, len: original.len() as u64, id: crate::fsx::file_id(&zip) };
         let journal = crate::journal::Journal::create(&crate::resume::JobRecord::Append(Box::new(job))).unwrap().unwrap();
         crate::read::consume::save_tail(&journal.side_path("tail"), &Source::open(&zip).unwrap(), &[(cd_start, original.len() as u64)]).unwrap();
         let id = journal.id.clone();

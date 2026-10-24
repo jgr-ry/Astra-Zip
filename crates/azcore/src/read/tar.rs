@@ -25,6 +25,10 @@ pub struct TarReader {
     /// Hard links: entry index → the archive path it points to.
     hard_links: HashMap<usize, String>,
     path: String,
+    /// Plain TAR: where each item's data is (index, offset, size, can be
+    /// used up), and symbolic links' targets, for space-saving extraction.
+    spans: Vec<(usize, u64, u64, bool)>,
+    link_targets: HashMap<usize, String>,
 }
 
 /// The decompressed byte stream of a (possibly compressed) source.
@@ -67,9 +71,22 @@ impl TarReader {
         let mut entries = Vec::new();
         let mut hard_links = HashMap::new();
         let mut ar = tar::Archive::new(decoder(&src, fmt, super::threads(0))?);
+        let mut spans = Vec::new();
+        let mut link_targets = HashMap::new();
         for (i, item) in ar.entries().map_err(|e| map_read_error(e, ""))?.enumerate() {
             let item = item.map_err(|e| map_read_error(e, ""))?;
             let h = item.header();
+            {
+                let k = h.entry_type();
+                // Hard links point back at earlier items, sparse items aren't laid out plainly.
+                let plain = !(k.is_hard_link() || k.is_gnu_sparse() || k == tar::EntryType::Continuous);
+                spans.push((i, item.raw_file_position(), h.entry_size().unwrap_or(0), plain));
+                if k.is_symlink() {
+                    if let Ok(Some(l)) = item.link_name() {
+                        link_targets.insert(i, l.to_string_lossy().into_owned());
+                    }
+                }
+            }
             let raw = item.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let path = normalize_path(&raw);
             let kind = h.entry_type();
@@ -95,7 +112,7 @@ impl TarReader {
                 mode: h.mode().ok(),
             });
         }
-        Ok(TarReader { src, fmt, entries, hard_links, path: path.to_string_lossy().into_owned() })
+        Ok(TarReader { src, fmt, entries, hard_links, path: path.to_string_lossy().into_owned(), spans, link_targets })
     }
 
     /// Walks the stream, handing each entry index and its data to `each`
@@ -137,7 +154,56 @@ impl Reader for TarReader {
         Ok(())
     }
 
+    fn consume_units(&self) -> std::result::Result<super::consume::Parts, super::consume::Reason> {
+        use super::consume::Unit;
+        if self.fmt != Format::Tar {
+            return Err("format");
+        }
+        if self.spans.iter().any(|s| !s.3) {
+            return Err("layout");
+        }
+        // Each item from the end of the one before (its extra headers, its
+        // own header) to the end of its padded data.
+        let sizes: HashMap<usize, u64> = self.entries.iter().map(|e| (e.index, e.size)).collect();
+        let mut units = Vec::with_capacity(self.spans.len());
+        let mut start = 0u64;
+        for &(i, data, size, _) in &self.spans {
+            let end = data.checked_add(size.div_ceil(512) * 512).ok_or("layout")?;
+            if end < start || end > self.src.len() {
+                return Err("layout");
+            }
+            units.push(Unit { ranges: vec![(start, end)], members: vec![i], volume: None, size: sizes.get(&i).copied().unwrap_or(0) });
+            start = end;
+        }
+        let len = self.src.len();
+        Ok((units, vec![(start, len)], vec![(start, len)]))
+    }
+
+    fn volume_paths(&self) -> Vec<PathBuf> {
+        self.src.paths().to_vec()
+    }
+
     fn extract(&mut self, plan: &Plan, ctx: &Ctx) -> Result<()> {
+        // Saving space: item by item, from the end backwards, straight from
+        // where each one's data lies (no stream to walk through).
+        if let (Some(order), Format::Tar) = (ctx.order, self.fmt) {
+            let spans: HashMap<usize, (u64, u64)> = self.spans.iter().map(|s| (s.0, (s.1, s.2))).collect();
+            for &i in order {
+                ctx.progress.check()?;
+                let Some(t) = plan.get(i).filter(|t| !t.is_dir) else { continue };
+                let res = match (self.link_targets.get(&i), spans.get(&i)) {
+                    (Some(link), _) => write_file(t, &mut link.as_bytes(), ctx),
+                    (None, Some(&(at, size))) => write_file(t, &mut crate::zipw::raw::RangeReader::new(Arc::clone(&self.src), at, size), ctx),
+                    _ => continue,
+                };
+                match res {
+                    Ok(()) => {}
+                    Err(Error::Corrupt(m)) => ctx.report.lock().warnings.push(m),
+                    Err(e) => return Err(e),
+                }
+            }
+            return Ok(());
+        }
         let last = plan.targets.iter().rposition(|t| t.as_ref().is_some_and(|t| !t.is_dir));
         let Some(last) = last else { return Ok(()) };
         let mut written: HashMap<String, PathBuf> = HashMap::new();

@@ -24,6 +24,7 @@
   "whatsNew": {
     "v0_3_0": [
       "Entpacken ohne doppelten Speicherplatz: Mit „Speicherplatz sparen“ leert sich das Archiv beim Entpacken (ZIP, 7z und mehrteilige RAR) und wird am Ende gelöscht.",
+      "„Speicherplatz sparen“ ist optional und standardmäßig aus: Normales Entpacken verändert oder löscht dein Archiv nie. Wenn du mittendrin aufhörst, bleibt der Rest ein gültiges Archiv. Jetzt auch mit TAR.",
       "Packen ohne doppelten Speicherplatz: „In das Archiv verschieben“ löscht jedes Original, sobald seine Kopie gespeichert und geprüft ist.",
       "Geht der Computer aus, stürzt er ab oder ist das Laufwerk voll, macht die Aufgabe dort weiter, wo sie aufgehört hat: Sie erscheint unter Start mit Fortsetzen.",
       "Teile .001, .002 … werden ohne zusätzliche Kopie erstellt, aufgeteilt und zusammengefügt, und Hinzufügen zu einem großen ZIP schreibt es nicht mehr neu."

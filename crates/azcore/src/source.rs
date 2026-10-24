@@ -32,6 +32,8 @@ pub struct Source {
     /// Saved copies of index ranges (logical offset, bytes) for archives that
     /// were shortened from their end.
     tail: Vec<(u64, Vec<u8>)>,
+    /// Ranges read as zeros (see `masked`).
+    mask: Vec<(u64, u64)>,
 }
 
 impl Source {
@@ -46,13 +48,17 @@ impl Source {
             parts.push(Part { file: Some(file), start, len, phys: len });
             start += len;
         }
-        Ok(Arc::new(Source { parts, len: start, paths, tail: Vec::new() }))
+        Ok(Arc::new(Source { parts, len: start, paths, tail: Vec::new(), mask: Vec::new() }))
     }
 
     /// Opens an archive a space-saving extraction has partly used up: each
     /// volume keeps its original length (`len`), whatever is left of it on
     /// the disk, and `tail` supplies the saved index.
     pub fn open_consumed(volumes: &[(PathBuf, u64)], tail: Vec<(u64, Vec<u8>)>) -> Result<Arc<Source>> {
+        Ok(Arc::new(Self::open_consumed_inner(volumes, tail)?))
+    }
+
+    fn open_consumed_inner(volumes: &[(PathBuf, u64)], tail: Vec<(u64, Vec<u8>)>) -> Result<Source> {
         let mut parts = Vec::with_capacity(volumes.len());
         let mut start = 0;
         for (p, len) in volumes {
@@ -69,7 +75,7 @@ impl Source {
             start += len;
         }
         let paths = volumes.iter().map(|(p, _)| p.clone()).collect();
-        Ok(Arc::new(Source { parts, len: start, paths, tail }))
+        Ok(Source { parts, len: start, paths, tail, mask: Vec::new() })
     }
 
     pub fn len(&self) -> u64 {
@@ -88,7 +94,7 @@ impl Source {
         &self.paths
     }
 
-    pub fn read_at(&self, mut offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    pub fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         if offset >= self.len || buf.is_empty() {
             return Ok(0);
         }
@@ -105,28 +111,50 @@ impl Source {
             Err(_) => return Ok(0),
         };
         let part = &self.parts[idx];
-        let logical = offset;
-        offset -= part.start;
-        if offset < part.phys {
-            if let Some(file) = &part.file {
-                let max = (part.phys - offset).min(buf.len() as u64) as usize;
-                return pread(file, &mut buf[..max], offset);
-            }
-        }
-        // Given back already: the saved index, or zeros up to it.
-        let max = (part.len - offset).min(buf.len() as u64) as usize;
+        let mut max = (part.start + part.len - offset).min(buf.len() as u64);
+        // The saved index wins over whatever the disk holds there now.
         for (at, bytes) in &self.tail {
             let end = at + bytes.len() as u64;
-            if logical >= *at && logical < end {
-                let n = ((end - logical) as usize).min(max);
-                let from = (logical - at) as usize;
+            if offset >= *at && offset < end {
+                let n = (end - offset).min(max) as usize;
+                let from = (offset - at) as usize;
                 buf[..n].copy_from_slice(&bytes[from..from + n]);
                 return Ok(n);
             }
+            if *at > offset {
+                max = max.min(at - offset);
+            }
         }
-        let next = self.tail.iter().map(|(at, _)| *at).filter(|at| *at > logical).min().map_or(max, |at| ((at - logical) as usize).min(max));
-        buf[..next].fill(0);
-        Ok(next)
+        for &(a, b) in &self.mask {
+            if offset >= a && offset < b {
+                let n = (b - offset).min(max) as usize;
+                buf[..n].fill(0);
+                return Ok(n);
+            }
+            if a > offset {
+                max = max.min(a - offset);
+            }
+        }
+        let local = offset - part.start;
+        if local < part.phys {
+            if let Some(file) = &part.file {
+                let n = (part.phys - local).min(max) as usize;
+                return pread(file, &mut buf[..n], local);
+            }
+        }
+        // Given back already: reads as zeros (nothing needs it).
+        let n = max as usize;
+        buf[..n].fill(0);
+        Ok(n)
+    }
+
+    /// The same archive, with these ranges reading as zeros (to check that
+    /// nothing outside them is needed to read the archive's index).
+    pub fn masked(&self, mask: Vec<(u64, u64)>) -> Result<Arc<Source>> {
+        let volumes: Vec<(PathBuf, u64)> = self.paths.iter().cloned().zip(self.parts.iter().map(|p| p.len)).collect();
+        let mut s = Source::open_consumed_inner(&volumes, self.tail.clone())?;
+        s.mask = mask;
+        Ok(Arc::new(s))
     }
 
     pub fn reader(self: &Arc<Self>) -> PosReader {

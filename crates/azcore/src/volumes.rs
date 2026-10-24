@@ -96,6 +96,16 @@ impl SplitFile {
         self.len
     }
 
+    pub fn piece_count(&self) -> usize {
+        self.pieces.len()
+    }
+
+    /// The names `finish` gives the pieces (temporary name → final name).
+    pub fn final_names(base: &Path, size: Option<u64>, count: usize, output: &Path) -> Vec<(PathBuf, PathBuf)> {
+        let size = size.filter(|s| *s > 0);
+        (0..count).map(|i| (Self::piece_path(base, size, i), if count == 1 { output.to_path_buf() } else { piece(output, i as u32 + 1) })).collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -348,7 +358,9 @@ pub fn join(first: &Path, progress: &Progress) -> Result<PathBuf> {
     progress.set_totals(total, parts.len() as u64);
     let room = crate::fsx::free_space(first).is_none_or(|free| free > total + (64 << 20));
     if room {
-        let mut w = io::BufWriter::with_capacity(1 << 20, File::create(&out).map_err(|e| Error::at(&out, e))?);
+        // Written under a temporary name: never a half file under the real one.
+        let tmp = out.with_file_name(format!(".astrazip-{}.joining", out.file_name().and_then(|n| n.to_str()).unwrap_or("joined")));
+        let mut w = io::BufWriter::with_capacity(1 << 20, File::create(&tmp).map_err(|e| Error::at(&tmp, e))?);
         let res = (|| -> Result<()> {
             for p in &parts {
                 progress.set_current(&p.to_string_lossy());
@@ -356,11 +368,12 @@ pub fn join(first: &Path, progress: &Progress) -> Result<PathBuf> {
                 crate::progress::copy_big(&mut r, &mut w).map_err(|e| Error::at(p, e))?;
                 progress.file_done();
             }
-            w.flush().map_err(|e| Error::at(&out, e))
+            w.flush().map_err(|e| Error::at(&tmp, e))?;
+            w.get_ref().sync_all().map_err(|e| Error::at(&tmp, e))
         })();
-        if let Err(e) = res {
-            drop(w);
-            let _ = fs::remove_file(&out);
+        drop(w);
+        if let Err(e) = res.and_then(|_| crate::fsx::rename_durable(&tmp, &out).map_err(|e| Error::at(&out, e))) {
+            let _ = fs::remove_file(&tmp);
             return Err(e);
         }
         return Ok(out);

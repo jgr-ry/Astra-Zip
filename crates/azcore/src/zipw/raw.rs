@@ -36,6 +36,10 @@ fn u64_at(b: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
 }
 
+pub(crate) fn read_exact_at_pub(src: &Source, off: u64, buf: &mut [u8]) -> io::Result<()> {
+    read_exact_at(src, off, buf)
+}
+
 fn read_exact_at(src: &Source, off: u64, buf: &mut [u8]) -> io::Result<()> {
     let mut done = 0;
     while done < buf.len() {

@@ -104,7 +104,7 @@ pub(crate) fn scan(path: &Path) -> io::Result<VolScan> {
                 }
                 _ => {}
             }
-            pos += 4 + n as u64 + size + data;
+            pos = advance(pos, (4 + n as u64).checked_add(size).and_then(|x| x.checked_add(data)), len)?;
         } else {
             let mut b = [0u8; 7];
             if r.read_exact(&mut b).is_err() {
@@ -146,10 +146,19 @@ pub(crate) fn scan(path: &Path) -> io::Result<VolScan> {
                     }
                 }
             }
-            pos += size + add;
+            pos = advance(pos, size.checked_add(add), len)?;
         }
     }
     Ok(out)
+}
+
+/// The next block's position: strictly forward and inside the file (a
+/// crafted header can't loop or run past the end).
+fn advance(pos: u64, step: Option<u64>, len: u64) -> io::Result<u64> {
+    match step.and_then(|s| pos.checked_add(s)) {
+        Some(next) if next > pos && next <= len => Ok(next),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "a RAR block runs past the end of its part")),
+    }
 }
 
 /// "x.part01.rar" → "x.part02.rar"; "x.rar" → "x.r00" → "x.r01" … "x.r99" → "x.s00".

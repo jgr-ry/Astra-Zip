@@ -334,3 +334,207 @@ fn normal_job_continues() {
     check_same(&src, &dest);
     azcore::testing::journal_min(256 << 20);
 }
+
+/// Files skipped because the user kept theirs are never given up: the
+/// archive ends as a valid one holding just them (ZIP rewritten in place,
+/// 7z repacked), in both ways of giving space back.
+fn kept_by_choice(format: Format, truncate: bool) {
+    let _g = serial();
+    journal_dir();
+    azcore::testing::force_truncate(truncate);
+    let dir = tempfile::tempdir().unwrap();
+    let (src, archive) = make(dir.path(), format, false);
+    let dest = dir.path().join("juegos");
+    // The user already has two of the files, different from the archive's.
+    let mine = ["Juego/datos/pieza01.dat", "Juego/datos/mapas/pieza39.dat"];
+    for m in mine {
+        fs::create_dir_all(dest.join(m).parent().unwrap()).unwrap();
+        fs::write(dest.join(m), b"mi version").unwrap();
+    }
+    let mut a = Archive::open(&archive, None).unwrap();
+    let opts = ExtractOptions { overwrite: Overwrite::Skip, ..extract_opts(&dest) };
+    let r = a.extract(&opts, None, &Progress::new()).unwrap();
+    drop(a);
+    assert!(!r.archive_removed, "{r:?}");
+    for m in mine {
+        assert_eq!(fs::read(dest.join(m)).unwrap(), b"mi version");
+    }
+    // What is left opens with any reader and holds exactly the two skipped files.
+    let mut left = Archive::open(&archive, None).unwrap();
+    let mut names: Vec<String> = left.entries().iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+    names.sort();
+    let mut want = mine.map(String::from).to_vec();
+    want.sort();
+    if format == Format::Tar {
+        // A TAR can only be cut from its end: files before the kept ones stay too.
+        assert!(want.iter().all(|w| names.contains(w)), "{names:?}");
+    } else {
+        assert_eq!(names, want);
+    }
+    let check = tempfile::tempdir().unwrap();
+    left.extract(&ExtractOptions { dest: check.path().into(), ..Default::default() }, None, &Progress::new()).unwrap();
+    for m in mine {
+        assert_eq!(fs::read(check.path().join(m)).unwrap(), fs::read(src.parent().unwrap().join(m)).unwrap());
+    }
+    assert!(azcore::journal::pending().is_empty());
+    azcore::testing::force_truncate(false);
+}
+
+#[test]
+fn kept_zip_punch() {
+    kept_by_choice(Format::Zip, false);
+}
+
+#[test]
+fn kept_zip_truncate() {
+    kept_by_choice(Format::Zip, true);
+}
+
+#[test]
+fn kept_7z_punch() {
+    kept_by_choice(Format::SevenZ, false);
+}
+
+#[test]
+fn kept_7z_truncate() {
+    kept_by_choice(Format::SevenZ, true);
+}
+
+/// "Stop here" on a half-used archive gives back a normal archive with
+/// everything not extracted yet; nothing is lost.
+fn stop_here(format: Format, truncate: bool) {
+    let _g = serial();
+    journal_dir();
+    azcore::testing::force_truncate(truncate);
+    let dir = tempfile::tempdir().unwrap();
+    let (src, archive) = make(dir.path(), format, false);
+    let dest = dir.path().join("juegos");
+    let progress = Progress::new();
+    let p = progress.clone();
+    let w = std::thread::spawn(move || {
+        while p.snapshot().files_done < 15 {
+            std::thread::yield_now();
+        }
+        p.cancel();
+    });
+    let mut a = Archive::open(&archive, None).unwrap();
+    assert!(matches!(a.extract(&extract_opts(&dest), None, &progress), Err(azcore::Error::Paused)));
+    w.join().unwrap();
+    drop(a);
+    let pending = azcore::journal::pending();
+    resume::discard(&pending[0].id, None).unwrap();
+    assert!(azcore::journal::pending().is_empty());
+    // Extracted files + what the archive still holds = everything.
+    let left = tempfile::tempdir().unwrap();
+    Archive::open(&archive, None).unwrap().extract(&ExtractOptions { dest: left.path().into(), ..Default::default() }, None, &Progress::new()).unwrap();
+    let mut all = snapshot(&dest.join("Juego"));
+    let rest = snapshot(&left.path().join("Juego"));
+    assert!(!rest.is_empty());
+    for (k, v) in rest {
+        if v.is_some() {
+            assert!(all.insert(k.clone(), v).is_none_or(|old| old.is_none()), "{k} both extracted and left");
+        }
+    }
+    assert!(all == snapshot(&src), "something was lost");
+    azcore::testing::force_truncate(false);
+}
+
+#[test]
+fn stop_here_zip_truncate() {
+    stop_here(Format::Zip, true);
+}
+
+#[test]
+fn stop_here_7z_truncate() {
+    stop_here(Format::SevenZ, true);
+}
+
+#[test]
+fn stop_here_7z_punch() {
+    stop_here(Format::SevenZ, false);
+}
+
+/// Another file put under the archive's name is never touched by a continued job.
+#[test]
+fn a_different_archive_is_refused() {
+    let _g = serial();
+    journal_dir();
+    azcore::testing::force_truncate(false);
+    let dir = tempfile::tempdir().unwrap();
+    let (_, archive) = make(dir.path(), Format::Zip, false);
+    let dest = dir.path().join("juegos");
+    let progress = Progress::new();
+    let p = progress.clone();
+    let w = std::thread::spawn(move || {
+        while p.snapshot().files_done < 10 {
+            std::thread::yield_now();
+        }
+        p.cancel();
+    });
+    let mut a = Archive::open(&archive, None).unwrap();
+    let _ = a.extract(&extract_opts(&dest), None, &progress);
+    w.join().unwrap();
+    drop(a);
+    // A new download under the same name.
+    let fresh = fs::read(&archive).unwrap();
+    fs::remove_file(&archive).unwrap();
+    fs::write(&archive, &fresh).unwrap();
+    let before = fs::read(&archive).unwrap();
+    let pending = azcore::journal::pending();
+    assert!(resume::resume(&pending[0].id, None, &Progress::new()).is_err());
+    assert!(resume::discard(&pending[0].id, None).is_err());
+    assert_eq!(fs::read(&archive).unwrap(), before);
+    // Clean up the journal for the other tests.
+    let jd = journal_dir();
+    for e in fs::read_dir(&jd).unwrap().flatten() {
+        if e.file_name().to_string_lossy().starts_with(&pending[0].id) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+#[test]
+fn tar_from_the_end() {
+    run_save_space(Format::Tar, false, false);
+}
+
+#[test]
+fn pause_continue_tar() {
+    pause_and_continue(Format::Tar, true);
+}
+
+#[test]
+fn kept_tar() {
+    kept_by_choice(Format::Tar, true);
+}
+
+#[test]
+fn stop_here_tar() {
+    stop_here(Format::Tar, true);
+}
+
+/// Checking first: a damaged archive is refused before any byte of it goes.
+#[test]
+fn verify_first_touches_nothing_when_damaged() {
+    let _g = serial();
+    journal_dir();
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    for i in 0..4 {
+        fs::write(src.join(format!("f{i}.bin")), noise(80_000, i + 3)).unwrap();
+    }
+    let archive = dir.path().join("a.zip");
+    create(&CreateOptions { output: archive.clone(), format: Format::Zip, sources: vec![src.clone()], level: Level::Store, ..Default::default() }, &Progress::new()).unwrap();
+    let mut data = fs::read(&archive).unwrap();
+    let needle = &noise(80_000, 2 + 3)[40_000..40_016];
+    let at = data.windows(16).position(|w| w == needle).unwrap();
+    data[at] ^= 0xFF;
+    fs::write(&archive, &data).unwrap();
+    let mut a = Archive::open(&archive, None).unwrap();
+    let opts = ExtractOptions { verify_first: true, ..extract_opts(&dir.path().join("out")) };
+    let err = a.extract(&opts, None, &Progress::new()).unwrap_err();
+    assert!(matches!(err, azcore::Error::Corrupt(_)), "{err:?}");
+    assert_eq!(fs::read(&archive).unwrap(), data);
+    assert!(azcore::journal::pending().is_empty());
+}

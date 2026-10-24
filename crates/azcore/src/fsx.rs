@@ -100,6 +100,17 @@ pub fn rename_durable(from: &Path, to: &Path) -> io::Result<()> {
     imp::rename_durable(from, to)
 }
 
+/// Which file this is on its disk (device and file number): tells a file
+/// apart from another one put in its place under the same name.
+pub fn file_id(path: &Path) -> Option<(u64, u64)> {
+    imp::file_id(path)
+}
+
+/// How many names (hard links) the file has.
+pub fn link_count(path: &Path) -> Option<u64> {
+    imp::link_count(path)
+}
+
 /// "No space left on the device" (or over quota).
 pub fn is_disk_full(e: &io::Error) -> bool {
     if e.kind() == io::ErrorKind::StorageFull || e.kind() == io::ErrorKind::QuotaExceeded {
@@ -217,6 +228,14 @@ mod imp {
         std::fs::metadata(p).ok().map(|m| m.blocks() * 512)
     }
 
+    pub fn file_id(p: &Path) -> Option<(u64, u64)> {
+        std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+    }
+
+    pub fn link_count(p: &Path) -> Option<u64> {
+        std::fs::metadata(p).ok().map(|m| m.nlink())
+    }
+
     pub fn sync_dir(dir: &Path) -> io::Result<()> {
         File::open(dir)?.sync_all()
     }
@@ -242,7 +261,7 @@ mod imp {
     use windows_sys::Win32::{
         Foundation::HANDLE,
         Storage::FileSystem::{
-            GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumePathNameW, MoveFileExW, INVALID_FILE_SIZE, MOVEFILE_REPLACE_EXISTING,
+            GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, GetVolumeInformationW, GetVolumePathNameW, MoveFileExW, INVALID_FILE_SIZE, MOVEFILE_REPLACE_EXISTING,
             MOVEFILE_WRITE_THROUGH,
         },
         System::{
@@ -344,10 +363,30 @@ mod imp {
         Ok(())
     }
 
+    fn info(p: &Path) -> Option<BY_HANDLE_FILE_INFORMATION> {
+        let f = File::open(p).ok()?;
+        let mut i: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        (unsafe { GetFileInformationByHandle(f.as_raw_handle() as HANDLE, &mut i) } != 0).then_some(i)
+    }
+
+    pub fn file_id(p: &Path) -> Option<(u64, u64)> {
+        info(p).map(|i| (i.dwVolumeSerialNumber as u64, ((i.nFileIndexHigh as u64) << 32) | i.nFileIndexLow as u64))
+    }
+
+    pub fn link_count(p: &Path) -> Option<u64> {
+        info(p).map(|i| i.nNumberOfLinks as u64)
+    }
+
     pub fn rename_durable(from: &Path, to: &Path) -> io::Result<()> {
         let (a, b) = (wide(from), wide(to));
         if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
-            return Err(io::Error::last_os_error());
+            let first = io::Error::last_os_error();
+            // Over a file still open somewhere (with sharing allowed), the
+            // standard rename can still replace it (POSIX semantics).
+            std::fs::rename(from, to).map_err(|_| first)?;
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(to) {
+                let _ = f.sync_all();
+            }
         }
         Ok(())
     }

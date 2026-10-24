@@ -24,6 +24,7 @@
   "whatsNew": {
     "v0_3_0": [
       "Estrai senza bisogno del doppio dello spazio: con «Risparmia spazio» l’archivio si svuota durante l’estrazione (ZIP, 7z e RAR in più parti) e alla fine viene eliminato.",
+      "«Risparmia spazio» è facoltativo e disattivato di default: l’estrazione normale non tocca né elimina mai il tuo archivio. Se ti fermi a metà, ciò che resta è ancora un archivio valido. Ora anche con TAR.",
       "Comprimi senza bisogno del doppio dello spazio: «Sposta nell’archivio» elimina ogni originale appena la sua copia è salvata e verificata.",
       "Se il computer si spegne, si blocca o il disco si riempie, l’operazione riprende da dove si era fermata: compare nella Home con il pulsante Continua.",
       "Le parti .001, .002… si creano, dividono e uniscono senza copie extra, e aggiungere file a un grande ZIP non lo riscrive più tutto."

@@ -33,7 +33,7 @@
   // while extracting (no room needed for both).
   let space = $state<SpaceCheck | null>(null);
   let saveSpace = $state(false);
-  let saveTouched = false;
+  let verifyFirst = $state(false);
   const short = $derived(!!space && space.free !== null && space.needed > space.free);
   const canSave = $derived(!!space?.saveSpace && !archive.parents.length);
   $effect(() => {
@@ -46,8 +46,6 @@
       try {
         const r = await api.spaceCheck(id, { dest: target, selection: sel, base: null, flatten: flat, overwrite: 'replace', keepBroken: false, threads: 0 });
         space = r;
-        // Not enough room but saving space works: switch it on (unless the user chose).
-        if (!saveTouched) saveSpace = !!r.saveSpace && r.free !== null && r.needed > r.free;
       } catch {
         space = null;
       }
@@ -85,6 +83,7 @@
       openAfter,
       deleteAfter: canDelete && deleteAfter && !(canSave && saveSpace),
       saveSpace: canSave && saveSpace,
+      verifyFirst: canSave && saveSpace && verifyFirst,
     };
     ui.sheet = null;
     await extract(req);
@@ -183,11 +182,12 @@
           </div>
         {/if}
         {#if !archive.parents.length && (canSave || what === 'all')}
-          <div class="row" class:on={canSave && saveSpace}>
+          <div class="row" class:on={canSave && saveSpace} class:offer={canSave && !saveSpace && short}>
             <span class="label">
               {t('extract.saveSpace')}
               <small>
                 {#if canSave}
+                  {#if short && !saveSpace}<strong>{t('extract.saveSpaceOffer')}</strong><br />{/if}
                   {t('extract.saveSpaceHint')}
                   {#if saveSpace && space.saveSpace}<br />{t('extract.saveSpacePeak', { size: i18n.size(space.saveSpace.peak) })}{/if}
                 {:else if reason}
@@ -195,16 +195,17 @@
                 {/if}
               </small>
             </span>
-            <Toggle
-              checked={canSave && saveSpace}
-              disabled={!canSave}
-              label={t('extract.saveSpace')}
-              onchange={(v: boolean) => {
-                saveTouched = true;
-                saveSpace = v;
-              }}
-            />
+            <Toggle checked={canSave && saveSpace} disabled={!canSave} label={t('extract.saveSpace')} onchange={(v: boolean) => (saveSpace = v)} />
           </div>
+          {#if canSave && saveSpace}
+            <div class="row warn">
+              <span class="label"><small class="warn-text"><Icon name="warning" size={12} />{t('extract.saveSpaceWarn')}</small></span>
+            </div>
+            <div class="row">
+              <span class="label">{t('extract.verifyFirst')}<small>{t('extract.verifyFirstHint')}</small></span>
+              <Toggle bind:checked={verifyFirst} label={t('extract.verifyFirst')} />
+            </div>
+          {/if}
         {/if}
       {/if}
       {#if canDelete && !(canSave && saveSpace)}
@@ -293,6 +294,9 @@
   }
   .row.warn {
     background: color-mix(in srgb, var(--orange) 8%, transparent);
+  }
+  .row.offer {
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
   }
   .row.on {
     background: color-mix(in srgb, var(--accent) 7%, transparent);

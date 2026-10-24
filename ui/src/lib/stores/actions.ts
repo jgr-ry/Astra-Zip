@@ -214,6 +214,8 @@ export interface ExtractRequest {
   deleteAfter?: boolean;
   /** use the archive up while extracting (it is gone at the end) */
   saveSpace?: boolean;
+  /** saving space: check every file before giving any of the archive back */
+  verifyFirst?: boolean;
 }
 
 export async function extract(req: ExtractRequest): Promise<ExtractReport | null> {
@@ -236,6 +238,7 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
       keepBroken: false,
       threads: settings.value.threads,
       saveSpace: !!req.saveSpace && selection.length === 0 && !archive.parents.length,
+      verifyFirst: !!req.verifyFirst,
     };
     const deleteAfter = !!req.deleteAfter && selection.length === 0 && !archive.parents.length;
     const report = await withPassword(() => runExtract(a.id, options, name, deleteAfter));

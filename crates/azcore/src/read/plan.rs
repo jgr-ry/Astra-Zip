@@ -44,6 +44,9 @@ pub struct Plan {
     pub bytes: u64,
     pub files: u64,
     pub skipped: u64,
+    /// Entries left out because a file of that name was kept (they hold data
+    /// the user didn't take: a space-saving job never gives them up).
+    pub held: Vec<usize>,
 }
 
 impl Plan {
@@ -173,6 +176,7 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
                         ConflictChoice::Replace => target.replace = true,
                         ConflictChoice::Skip => {
                             plan.skipped += 1;
+                            plan.held.push(e.index);
                             continue;
                         }
                         ConflictChoice::Rename => target.path = unique_claimed(&target.path, &claimed),

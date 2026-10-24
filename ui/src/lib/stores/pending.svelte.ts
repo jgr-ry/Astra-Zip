@@ -99,9 +99,19 @@ class PendingStore {
     });
     if (!ok) return;
     const name = hostBasename(p.archive);
+    // Rebuilding what is left of an encrypted 7z needs its password.
+    let password: string | undefined;
+    if (p.needsPassword && p.consuming) {
+      let typed: string | null = null;
+      const given = await ui.askPassword(name, async (pw) => {
+        typed = pw;
+      });
+      if (!given || !typed) return;
+      password = typed;
+    }
     this.busy = [...this.busy, p.id];
     try {
-      await jobs.run(() => api.discardJob(p.id), KIND[p.kind], name);
+      await jobs.run(() => api.discardJob(p.id, password), KIND[p.kind], name);
       toasts.success(t('pending.settled'));
     } catch (e) {
       const err = toAzError(e);

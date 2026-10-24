@@ -14,7 +14,7 @@ use crate::{
     journal::{Journal, Pending},
     progress::Progress,
     read::{
-        consume::{self, ConsumeMode, Releaser},
+        consume::{ConsumeMode, Releaser},
         job::{self, ExtractJob, Setup},
         part_path, Archive, ExtractReport, Plan,
     },
@@ -119,16 +119,16 @@ pub fn resume(id: &str, password: Option<&str>, progress: &Progress) -> Result<O
     match record {
         JobRecord::Extract(j) => resume_extract(journal, *j, &steps, password, progress).map(Outcome::Extract),
         JobRecord::Create(j) => crate::write::moving::resume(journal, *j, &steps, password, progress).map(Outcome::Create),
-        JobRecord::Append(j) => crate::edit::undo_append(journal, *j).map(|archive| Outcome::Restored { archive }),
+        JobRecord::Append(j) => crate::edit::undo_append(journal, *j, &steps).map(|archive| Outcome::Restored { archive }),
         JobRecord::Pieces(j) => crate::volumes::resume(journal, *j, progress).map(|paths| Outcome::Pieces { paths }),
     }
 }
 
 /// Settles a job without continuing it, losing nothing: a half-done
-/// extraction's partial files go; a used-up ZIP keeps whatever wasn't
-/// extracted yet (as a valid ZIP); an archive being filled is finished
-/// with what it holds (the originals that weren't moved stay where they are).
-pub fn discard(id: &str) -> Result<()> {
+/// extraction's partial files go; a used-up archive becomes a normal one
+/// holding whatever wasn't extracted yet; an archive being filled is
+/// finished with what it holds (originals not moved yet stay where they are).
+pub fn discard(id: &str, password: Option<&str>) -> Result<()> {
     let (journal, record, steps) = Journal::reopen::<JobRecord>(id)?;
     match record {
         JobRecord::Extract(j) => {
@@ -139,20 +139,46 @@ pub fn discard(id: &str) -> Result<()> {
                 }
             }
             if let Some(layout) = &j.layout {
-                if layout.mode != ConsumeMode::Volumes && j.format == crate::Format::Zip {
-                    let held: Vec<usize> = j.targets.iter().filter(|t| !t.is_dir && !done.contains(&t.index)).map(|t| t.index).collect();
-                    let tail = journal.side_path("tail");
-                    crate::read::job::salvage_public(layout, Some(&tail), &held)?;
+                same_files(&j)?;
+                if j.encrypted && j.format == crate::Format::SevenZ && password.is_none_or(str::is_empty) {
+                    return Err(Error::PasswordRequired);
+                }
+                let out = out_of(&j, &done);
+                let prior = job::settle_state(&steps);
+                if prior.0.is_some() || prior.1 {
+                    job::settle_kept(&journal, layout, &job::left_from(layout, &out), j.format, password, prior)?;
+                } else {
+                    let r = Releaser::new(layout.clone(), &out);
+                    job::settle(&journal, r, j.format, password, None)?;
                 }
             }
             journal.finish();
             Ok(())
         }
         JobRecord::Create(j) => crate::write::moving::settle(journal, *j, &steps),
-        JobRecord::Append(j) => crate::edit::undo_append(journal, *j).map(|_| ()),
+        JobRecord::Append(j) => crate::edit::undo_append(journal, *j, &steps).map(|_| ()),
         // Half a split or join can't be left half: it is finished.
         JobRecord::Pieces(j) => crate::volumes::resume(journal, *j, &Progress::new()).map(|_| ()),
     }
+}
+
+/// The entries out of a space-saving job so far.
+fn out_of(j: &ExtractJob, done: &HashSet<usize>) -> HashSet<usize> {
+    let pending: HashSet<usize> = j.targets.iter().filter(|t| !t.is_dir && !done.contains(&t.index)).map(|t| t.index).collect();
+    j.layout.as_ref().map(|l| job::out_set(l, &pending, &j.held)).unwrap_or_default()
+}
+
+/// Refuses an archive that isn't the one the job started with (a new
+/// download under the same name): its bytes must not be given back.
+fn same_files(j: &ExtractJob) -> Result<()> {
+    for ((p, _), id) in j.volumes.iter().zip(&j.ids) {
+        if let (Some(id), Some(now)) = (id, crate::fsx::file_id(p)) {
+            if *id != now {
+                return Err(Error::Other(format!("{} is not the file this job started with; it was left untouched", p.display())));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn resume_extract(journal: Journal, j: ExtractJob, steps: &[serde_json::Value], password: Option<&str>, progress: &Progress) -> Result<ExtractReport> {
@@ -160,16 +186,23 @@ fn resume_extract(journal: Journal, j: ExtractJob, steps: &[serde_json::Value], 
         return Err(Error::PasswordRequired);
     }
     let done = done_set(steps);
-    let mut archive = match &j.layout {
-        Some(l) if l.mode != ConsumeMode::Volumes => {
-            let tail = if l.mode == ConsumeMode::Truncate {
-                let p = journal.side_path("tail");
-                consume::load_tail(&p).map_err(|e| Error::at(&p, e))?
-            } else {
-                Vec::new()
-            };
-            Archive::open_source(&j.archive, j.format, Source::open_consumed(&l.volumes, tail)?, password)?
+    if j.layout.is_some() {
+        same_files(&j)?;
+    }
+    // Everything was out and what is left of the archive was being rebuilt: finish that.
+    if let Some(layout) = &j.layout {
+        let prior = job::settle_state(steps);
+        if prior.0.is_some() || prior.1 {
+            let out = out_of(&j, &done);
+            let damaged = job::settle_kept(&journal, layout, &job::left_from(layout, &out), j.format, password, prior)?;
+            journal.finish();
+            let mut r = ExtractReport { dest: j.opts.dest.clone(), files: done.len() as u64, save_space: true, ..Default::default() };
+            r.warnings.extend(damaged.into_iter().map(|d| format!("{d}: damaged; kept as far as it could be read")));
+            return Ok(r);
         }
+    }
+    let mut archive = match &j.layout {
+        Some(l) if l.mode != ConsumeMode::Volumes => Archive::open_source(&j.archive, j.format, Source::open_consumed(&l.volumes, job::saved_index(&journal, l)?)?, password)?,
         Some(l) => crate::read::open_rar_volumes(l, password)?,
         None => {
             let same = j.volumes.iter().all(|(p, len)| std::fs::metadata(p).is_ok_and(|m| m.len() == *len)) && job::mtime_of(&j.archive) == j.mtime;
@@ -184,15 +217,15 @@ fn resume_extract(journal: Journal, j: ExtractJob, steps: &[serde_json::Value], 
     let max = j.targets.iter().map(|t| t.index + 1).max().unwrap_or(0).max(entries.iter().map(|e| e.index + 1).max().unwrap_or(0));
     let mut plan = Plan { targets: vec![None; max], skipped: j.skipped, ..Default::default() };
     let (mut done_files, mut done_bytes) = (0, 0);
-    let planned: HashSet<usize> = j.targets.iter().map(|t| t.index).collect();
     for t in &j.targets {
-        let volumes = j.layout.as_ref().is_some_and(|l| l.mode == ConsumeMode::Volumes);
-        if !volumes && by_index.get(&t.index).is_none_or(|e| e.path != t.archive_path) && !(t.is_dir || done.contains(&t.index)) {
+        let pending = !t.is_dir && !done.contains(&t.index);
+        // Every file still to write must be exactly where the job left it.
+        if pending && by_index.get(&t.index).is_none_or(|e| e.path != t.archive_path) {
             return Err(Error::Other("the archive no longer matches the interrupted job".into()));
         }
         if t.is_dir {
             plan.targets[t.index] = Some(t.clone());
-        } else if done.contains(&t.index) {
+        } else if !pending {
             done_files += 1;
             done_bytes += t.size;
             // Flushed under its temporary name, renamed when the power went.
@@ -211,12 +244,7 @@ fn resume_extract(journal: Journal, j: ExtractJob, steps: &[serde_json::Value], 
         }
     }
     job::preflight(&plan, &j.opts)?;
-    let releaser = j.layout.clone().map(|l| {
-        let mut out: HashSet<usize> = entries.iter().map(|e| e.index).filter(|i| !planned.contains(i)).collect();
-        out.extend(j.targets.iter().filter(|t| t.is_dir).map(|t| t.index));
-        out.extend(done.iter().copied());
-        Releaser::new(l, &out)
-    });
+    let releaser = j.layout.clone().map(|l| Releaser::new(l, &out_of(&j, &done)));
     let setup = Setup { journal: Some(Arc::new(journal)), releaser, done_files, done_bytes };
     let path = archive.path().to_path_buf();
     job::run(archive.reader_mut(), &path, &plan, &j.opts, progress, setup)

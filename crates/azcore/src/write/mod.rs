@@ -14,6 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 pub use collect::{collect, Collected};
+pub(crate) use sevenz::methods as sevenz_methods;
 
 use crate::{
     error::{Error, Result},
@@ -188,7 +189,7 @@ fn sfx_stub(opts: &CreateOptions) -> Result<PathBuf> {
     candidate.filter(|p| p.is_file()).ok_or_else(|| Error::Other("the self-extractor (azsfx.exe) is missing from this installation".into()))
 }
 
-fn unique_output(p: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
+pub(crate) fn unique_output(p: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let parent = p.parent().unwrap_or(Path::new(""));
     let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("archive");
     let (stem, ext) = crate::paths::split_ext(name);

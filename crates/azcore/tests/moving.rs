@@ -154,7 +154,7 @@ fn settled_move_loses_nothing() {
     let _ = create(&opts(&src, &out), &progress).unwrap_err();
     w.join().unwrap();
     let pending = azcore::journal::pending();
-    resume::discard(&pending[0].id).unwrap();
+    resume::discard(&pending[0].id, None).unwrap();
     assert!(azcore::journal::pending().is_empty());
     // What is in the archive plus what stayed on disk is everything.
     let mut all = archive_files(&out, None);

@@ -119,6 +119,8 @@ export interface ExtractOptions {
   threads: number;
   /** use the archive up while extracting (no room needed for both; it is deleted at the end) */
   saveSpace?: boolean;
+  /** saving space: check every file before any of the archive is given back */
+  verifyFirst?: boolean;
 }
 
 export type ConsumeMode = 'punch' | 'truncate' | 'volumes';
@@ -133,7 +135,7 @@ export interface SpaceCheck {
   /** a file too big for the destination (FAT32) */
   tooLarge: string | null;
   saveSpace: { mode: ConsumeMode; peak: number } | null;
-  /** selection | otherDisk | readOnly | format | solid | singleVolume | layout | noJournal */
+  /** selection | otherDisk | readOnly | linked | format | solid | singleVolume | layout | noJournal */
   saveSpaceReason: string | null;
 }
 
@@ -494,7 +496,7 @@ export interface Backend {
   /** job result JobOutcome */
   resumeJob(id: string, password?: string): Promise<number>;
   /** settles a job without continuing it, losing nothing; job result null */
-  discardJob(id: string): Promise<number>;
+  discardJob(id: string, password?: string): Promise<number>;
   /** The folder named after an archive, next to it. */
   folderDestination(path: string): Promise<string>;
   /** job result ScanReport */

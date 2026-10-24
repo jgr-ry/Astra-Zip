@@ -24,6 +24,7 @@
   "whatsNew": {
     "v0_3_0": [
       "Extreu sense necessitar el doble d’espai: amb «Estalviar espai», l’arxiu comprimit es buida mentre s’extreu (ZIP, 7z i RAR per parts) i s’esborra en acabar.",
+      "«Estalviar espai» és opcional i ve desactivat: extreure normal mai toca ni esborra el teu arxiu comprimit. Si t’atures a mig camí, el que queda continua sent un arxiu vàlid. Ara també amb TAR.",
       "Comprimeix sense necessitar el doble d’espai: «Moure a l’arxiu comprimit» esborra cada original quan la seva còpia està desada i comprovada.",
       "Si l’ordinador s’apaga, es penja o s’omple el disc, la feina continua on s’havia quedat: apareix a Inici amb el botó Continuar.",
       "Les parts .001, .002… es creen, divideixen i uneixen sense còpia extra, i afegir fitxers a un ZIP gran ja no el reescriu sencer."

@@ -93,7 +93,10 @@ Medido en un servidor de solo **2 núcleos** con 236 MB repartidos en 10.717 arc
 
 El problema de siempre con juegos y descargas grandes: para extraer un archivo de 60 GB hacen falta 60 GB más, y para comprimir, otra copia entera. Astra Zip no lo necesita:
 
-- **Extraer ahorrando espacio** (ZIP, 7z y RAR por partes): el archivo comprimido se va vaciando a medida que salen los archivos y se borra al terminar. En NTFS se liberan los trozos ya extraídos sin mover nada; en FAT32/exFAT se extrae desde el final y el archivo se va recortando; en los RAR por partes cada `.partN.rar` se borra en cuanto todo lo que contiene está fuera. Si no cabe, Astra Zip lo detecta antes de empezar y lo ofrece.
+- **Extraer normal no toca nunca tu archivo comprimido.** Ni lo borra ni lo cambia: si quieres quitarlo, lo borras tú.
+- **Ahorrar espacio, solo si lo pides** (ZIP, 7z, TAR y RAR por partes): el archivo comprimido se va gastando a medida que salen los archivos y, si todo sale bien, desaparece al terminar. Viene apagado; si la extracción no cabe en el disco, Astra Zip te lo ofrece con un aviso claro antes de empezar. En NTFS se liberan los trozos ya extraídos sin mover nada; en FAT32/exFAT se extrae desde el final y el archivo se va recortando; en los RAR por partes cada `.partN.rar` se borra en cuanto todo lo que contiene está fuera.
+- **Comprobar antes de gastar** (opcional): lee y verifica el archivo entero antes de soltar el primer byte. Si está dañado, no se toca nada.
+- **Parar aquí**: si pausas o cancelas, lo que queda sigue siendo un archivo válido (ZIP, 7z, TAR o las partes RAR restantes) con solo lo que faltaba por extraer. Lo mismo con los archivos que decides no sobrescribir o los que vienen dañados: nunca se pierden.
 - **Mover al archivo comprimido** (ZIP): cada original se borra solo cuando su copia está escrita, comprobada leyéndola de nuevo y anotada en el diario.
 - **Partes .001/.002…** se escriben directamente en partes, y dividir o unir trabaja recortando y añadiendo en el sitio, sin copia entera. Añadir archivos a un ZIP grande escribe solo lo nuevo.
 - **Reanudar**: extraer, comprimir moviendo, dividir, unir y añadir llevan un diario en disco. Si se va la luz, se cuelga el PC o se llena el disco, al volver aparecen en *Inicio › Trabajos interrumpidos* con **Continuar**. También desde la consola: `az jobs`, `az resume`.
@@ -180,7 +183,8 @@ Astra Zip is a fast archive manager with an Apple-style interface, meant to repl
 - AES-256 encryption.
 
 **No double space, and safe against power cuts:**
-- *Save space* extraction (ZIP, 7z, multi-part RAR): the archive empties as files come out and is gone at the end (sparse holes on NTFS, cutting from the end on FAT32/exFAT, deleting each `.partN.rar` once it is used up).
+- A normal extraction never touches or deletes your archive; deleting it is up to you.
+- *Save space* (opt-in; offered with a warning when the extraction would not fit; ZIP, 7z, TAR, multi-part RAR): the archive is used up as files come out and is gone at the end (sparse holes on NTFS, cutting from the end on FAT32/exFAT, deleting each `.partN.rar` once it is used up). Optional full check first. Stopping halfway leaves a valid archive with whatever is left; skipped or damaged files are never lost.
 - *Move into the archive* (ZIP): each original is deleted only once its copy is written, read back and journaled.
 - Split archives are written straight into their pieces; split and join work in place; adding to a ZIP appends in place.
 - Every long job is journaled: after a power cut, crash or full disk it continues from *Home › Interrupted jobs* (or `az jobs` / `az resume`). Nothing is released or deleted before its copy is flushed to disk and journaled.

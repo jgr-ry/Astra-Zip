@@ -24,6 +24,7 @@
   "whatsNew": {
     "v0_3_0": [
       "Extrae sin necesitar el doble de espacio: con «Ahorrar espacio», el archivo comprimido se va vaciando mientras se extrae (ZIP, 7z y RAR por partes) y se borra al terminar.",
+      "«Ahorrar espacio» es opcional y viene apagado: extraer normal nunca toca ni borra tu archivo comprimido. Si paras a mitad, lo que queda sigue siendo un archivo válido. Ahora también con TAR.",
       "Comprime sin necesitar el doble de espacio: «Mover al archivo comprimido» borra cada original en cuanto su copia está guardada y comprobada.",
       "Si se apaga el ordenador, se cuelga o se llena el disco, el trabajo sigue donde lo dejó: aparece en Inicio con el botón Continuar.",
       "Las partes .001, .002… se crean, dividen y unen sin copia extra, y añadir archivos a un ZIP grande ya no lo reescribe entero."

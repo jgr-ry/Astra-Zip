@@ -258,8 +258,8 @@ fn resume_job(app: AppHandle, state: State<'_, AppState>, id: String, password: 
 }
 
 #[tauri::command(rename_all = "camelCase")]
-fn discard_job(app: AppHandle, state: State<'_, AppState>, id: String) -> u32 {
-    jobs::spawn(&app, &state.jobs, move |_ctx| azcore::resume::discard(&id))
+fn discard_job(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>) -> u32 {
+    jobs::spawn(&app, &state.jobs, move |_ctx| azcore::resume::discard(&id, password.as_deref()))
 }
 
 #[tauri::command(rename_all = "camelCase")]

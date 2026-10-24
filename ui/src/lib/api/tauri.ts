@@ -43,7 +43,7 @@ export function createTauriBackend(): Backend {
     spaceCheckFile: (path, dest, smart, folder = false) => call('spaceCheckFile', { path, dest, smart, folder }),
     pendingJobs: () => call('pendingJobs'),
     resumeJob: (id, password) => call('resumeJob', { id, password: password ?? null }),
-    discardJob: (id) => call('discardJob', { id }),
+    discardJob: (id, password) => call('discardJob', { id, password: password ?? null }),
     folderDestination: (path) => call('folderDestination', { path }),
     scanArchive: (id) => call('scanArchive', { id }),
     findInArchives: (root, pattern, recursive) => call('findInArchives', { root, pattern, recursive }),
