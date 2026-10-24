@@ -121,7 +121,12 @@ interface StartupRequest {
 | `setPassword` | `{ id, password }` | `OpenedArchive` (refreshed) |
 | `reloadArchive` | `{ id }` | `OpenedArchive` |
 | `extract` | `{ id, options: ExtractOptions, deleteAfter?: boolean }` | `jobId: number` (deleteAfter: remove the archive and its volumes after a clean, complete extraction of everything; the archive is then closed) |
-| `extractFiles` | `{ paths: string[], dest: string \| null, smart: boolean, folder?: boolean }` | `jobId` — batch: each archive into its own folder (smart, or always with `folder`, as WinRAR's "Extract to \"name\\\"") or all into `dest`; result `BatchItem[]` |
+| `extractFiles` | `{ paths: string[], dest: string \| null, smart: boolean, folder?: boolean, saveSpace?: boolean }` | `jobId` — batch: each archive into its own folder (smart, or always with `folder`, as WinRAR's "Extract to \"name\\\"") or all into `dest`; result `BatchItem[]` |
+| `spaceCheck` | `{ id, options: ExtractOptions }` | `SpaceCheck` — room needed and free, FAT32 limits, and whether `saveSpace` works (else `saveSpaceReason`: selection, otherDisk, readOnly, format, solid, singleVolume, layout, noJournal) |
+| `spaceCheckFile` | `{ path, dest, smart, folder? }` | `SpaceCheck` for an archive that isn't open |
+| `pendingJobs` | — | `PendingJob[]` — jobs that stopped before their end (crash, power cut, full disk, paused) |
+| `resumeJob` | `{ id: string, password: string \| null }` | `jobId` — continues it; result `JobOutcome` |
+| `discardJob` | `{ id: string }` | `jobId` — settles it without continuing, losing nothing |
 | `folderDestination` | `{ path }` | `string` — the folder named after the archive, next to it |
 | `scanArchive` | `{ id }` | `jobId` — extracts to temp and scans with Microsoft Defender; result `ScanReport` |
 | `findInArchives` | `{ root, pattern, recursive }` | `jobId` — search names inside every archive under a folder; result `FindReport` |
@@ -166,6 +171,8 @@ interface FindReport { found: { archive: string; path: string; size: number; mod
 interface HashResult { path: string; size: number; crc32: string; sha256: string; blake3: string; error: string | null }
 interface BenchResult { threads: number; rows: { codec: string; level: string; compressMBs: number; decompressMBs: number; ratio: number }[] }
 ```
+
+Space and resuming: `ExtractOptions.saveSpace` uses the archive up while extracting (it is deleted at the end; `ExtractReport.archiveRemoved`, `freedBytes`). `CreateOptions.moveFiles` (ZIP) deletes each original once it is safely in the archive (`CreateReport.movedFiles`, `warnings`). New error kinds: `paused` and `diskFull` (the job was kept: see `pendingJobs`), `noSpace` (with `needed`, `free`), `fileTooLarge` (FAT32).
 
 ## Events
 

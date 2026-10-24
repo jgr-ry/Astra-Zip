@@ -12,6 +12,7 @@
   import { extension, hostBasename, hostDirname } from '../../util/tree';
   import { FORMAT_LABEL, FORMAT_TINT } from '../../util/filetypes';
   import { api } from '../../api';
+  import PendingJobs from './PendingJobs.svelte';
 
   const TOOLS: { id: ToolId; icon: GlyphName; title: MessageKey; text: MessageKey; tint: string }[] = [
     { id: 'find', icon: 'findDoc', title: 'tools.find', text: 'home.toolFind', tint: '#0a84ff' },
@@ -86,6 +87,8 @@
           </button>
         </div>
       {/if}
+
+      <PendingJobs />
 
       <section class="hero" class:dragging={ui.dragging} aria-label={t('home.dropTitle')}>
         <div class="drop">

@@ -6,7 +6,7 @@ import { ui } from './stores/ui.svelte';
 import { settings } from './stores/settings.svelte';
 import { jobs } from './stores/jobs.svelte';
 import { updates } from './stores/updates.svelte';
-import { extract, openArchive, startCompress, handleStartup, scanCurrent, openNested, offerBatch, extractBatch, exportList } from './stores/actions';
+import { extract, extractHere, openArchive, startCompress, handleStartup, scanCurrent, openNested, offerBatch, extractBatch, exportList } from './stores/actions';
 import { moreMenu } from './components/browser/browserActions';
 
 export const DEMO_STATES = [
@@ -101,6 +101,15 @@ export async function runDemo(hash: string) {
 
   switch (demo) {
     case 'home':
+    case 'pending':
+      return;
+    case 'lowspace':
+      await openDemo();
+      ui.sheet = { type: 'extract', selection: [], whatSelection: false };
+      return;
+    case 'lowspace-ask':
+      await openDemo();
+      void extractHere([]);
       return;
     case 'browser':
     case 'inspector':

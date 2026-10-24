@@ -10,11 +10,22 @@ export type ErrorKind =
   | 'cancelled'
   | 'unsafePath'
   | 'busy'
+  /** stopped but kept: it can be continued (Pending jobs) */
+  | 'paused'
+  /** the disk filled up while writing: free some room and continue */
+  | 'diskFull'
+  /** checked before starting: not enough room (needed/free say how much) */
+  | 'noSpace'
+  /** a file is bigger than the destination allows (FAT32: 4 GB) */
+  | 'fileTooLarge'
   | 'other';
 
 export interface AzError {
   kind: ErrorKind;
   message: string;
+  /** noSpace: bytes the job needs and bytes free */
+  needed?: number;
+  free?: number;
 }
 
 export type Format =
@@ -106,7 +117,49 @@ export interface ExtractOptions {
   keepBroken: boolean;
   /** 0 = auto */
   threads: number;
+  /** use the archive up while extracting (no room needed for both; it is deleted at the end) */
+  saveSpace?: boolean;
 }
+
+export type ConsumeMode = 'punch' | 'truncate' | 'volumes';
+
+/** Room for an extraction, checked before it starts. */
+export interface SpaceCheck {
+  needed: number;
+  free: number | null;
+  archiveSize: number;
+  sameDisk: boolean;
+  fs: 'fat32' | 'exFat' | 'ntfs' | 'other';
+  /** a file too big for the destination (FAT32) */
+  tooLarge: string | null;
+  saveSpace: { mode: ConsumeMode; peak: number } | null;
+  /** selection | otherDisk | readOnly | format | solid | singleVolume | layout | noJournal */
+  saveSpaceReason: string | null;
+}
+
+/** A job that stopped before its end (crash, power cut, full disk, paused). */
+export interface PendingJob {
+  id: string;
+  created: number;
+  kind: 'extract' | 'create' | 'append' | 'split' | 'join';
+  archive: string;
+  target: string;
+  bytesTotal: number;
+  bytesDone: number;
+  filesTotal: number;
+  filesDone: number;
+  /** the archive is being used up (it can't go back to whole) */
+  consuming: boolean;
+  /** originals are deleted as they go into the archive */
+  moving: boolean;
+  needsPassword: boolean;
+}
+
+export type JobOutcome =
+  | ({ kind: 'extract' } & ExtractReport)
+  | ({ kind: 'create' } & CreateReport)
+  | { kind: 'restored'; archive: string }
+  | { kind: 'pieces'; paths: string[] };
 
 export interface CreateOptions {
   output: string;
@@ -123,6 +176,8 @@ export interface CreateOptions {
   exclude: string[];
   smartStore: boolean;
   deleteSources: boolean;
+  /** ZIP: move files in, deleting each original once it is safely in the archive */
+  moveFiles?: boolean;
   rootFolder: string | null;
   overwrite: boolean;
   /** self-extracting .exe (ZIP only, no password, no volumes); output gets .exe */
@@ -311,6 +366,10 @@ export interface ExtractReport {
   warnings: string[];
   dest: string;
   elapsedMs: number;
+  saveSpace?: boolean;
+  /** used up while extracting and gone now */
+  archiveRemoved?: boolean;
+  freedBytes?: number;
 }
 export interface TestReport {
   ok: number;
@@ -325,6 +384,9 @@ export interface CreateReport {
   inputBytes: number;
   outputBytes: number;
   elapsedMs: number;
+  /** originals deleted because they were moved in */
+  movedFiles?: number;
+  warnings?: string[];
 }
 export interface RepairReport {
   recovered: number;
@@ -422,7 +484,17 @@ export interface Backend {
   extract(id: number, options: ExtractOptions, deleteAfter?: boolean): Promise<number>;
   /** batch: each archive into its own folder (smart) or all into `dest`; job result BatchItem[] */
   /** `folder`: into a folder named after each archive (WinRAR's "Extract to "name\""). */
-  extractFiles(paths: string[], dest: string | null, smart: boolean, folder?: boolean): Promise<number>;
+  extractFiles(paths: string[], dest: string | null, smart: boolean, folder?: boolean, saveSpace?: boolean): Promise<number>;
+  /** Room for extracting with these options, and whether saving space works. */
+  spaceCheck(id: number, options: ExtractOptions): Promise<SpaceCheck>;
+  /** Same for an archive that isn't open (Explorer menu jobs). */
+  spaceCheckFile(path: string, dest: string | null, smart: boolean, folder?: boolean): Promise<SpaceCheck>;
+  /** Jobs that stopped before their end. */
+  pendingJobs(): Promise<PendingJob[]>;
+  /** job result JobOutcome */
+  resumeJob(id: string, password?: string): Promise<number>;
+  /** settles a job without continuing it, losing nothing; job result null */
+  discardJob(id: string): Promise<number>;
   /** The folder named after an archive, next to it. */
   folderDestination(path: string): Promise<string>;
   /** job result ScanReport */

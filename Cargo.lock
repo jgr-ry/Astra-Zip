@@ -282,7 +282,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "az"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "azcore",
  "clap",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "azapp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "azcore",
  "base64 0.22.1",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "azcore"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aes",
  "blake3",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "azsfx"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "azcore",
  "windows-sys 0.61.2",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "azshell"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "azcore",
  "png 0.17.16",

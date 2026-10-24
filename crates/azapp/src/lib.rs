@@ -204,6 +204,11 @@ fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: Extract
         }
         let ask = |c: &azcore::read::Conflict| ctx.ask(c);
         let report = a.extract(&options, Some(&ask), &ctx.progress)?;
+        if report.archive_removed {
+            // Used up while extracting: nothing left to show.
+            slot.take();
+            return Ok(report);
+        }
         // "Delete the archive after extracting": only after a clean, complete run.
         if delete_after.unwrap_or(false) && report.warnings.is_empty() && report.skipped == 0 && options.selection.is_empty() {
             let path = o.path();
@@ -219,8 +224,46 @@ fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: Extract
     }))
 }
 
+/// Room for an extraction, and whether it can be done saving space.
 #[tauri::command(rename_all = "camelCase")]
-fn extract_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, dest: Option<String>, smart: bool, folder: Option<bool>) -> u32 {
+async fn space_check(state: State<'_, AppState>, id: u32, options: ExtractOptions) -> CmdResult<azcore::read::SpaceCheck> {
+    let o = get(&state, id)?;
+    let a = o.within(Duration::from_secs(3))?;
+    Ok(a.space_check(&options))
+}
+
+/// Room for extracting an archive that isn't open (the Explorer's menu).
+#[tauri::command(rename_all = "camelCase")]
+async fn space_check_file(path: String, dest: Option<String>, smart: bool, folder: Option<bool>) -> CmdResult<azcore::read::SpaceCheck> {
+    let path = Path::new(&path);
+    let a = Archive::open(path, None)?;
+    let parent = dest.map(PathBuf::from).or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let target = match (folder, smart) {
+        (Some(true), _) => parent.join(azcore::paths::archive_stem(path)),
+        (_, true) => a.smart_destination(&parent),
+        _ => parent,
+    };
+    Ok(a.space_check(&ExtractOptions { dest: target, ..Default::default() }))
+}
+
+/// Jobs that stopped before their end (crash, power cut, full disk, paused).
+#[tauri::command]
+fn pending_jobs() -> Vec<azcore::journal::Pending> {
+    azcore::journal::pending()
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn resume_job(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>) -> u32 {
+    jobs::spawn(&app, &state.jobs, move |ctx| azcore::resume::resume(&id, password.as_deref(), &ctx.progress))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn discard_job(app: AppHandle, state: State<'_, AppState>, id: String) -> u32 {
+    jobs::spawn(&app, &state.jobs, move |_ctx| azcore::resume::discard(&id))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn extract_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, dest: Option<String>, smart: bool, folder: Option<bool>, save_space: Option<bool>) -> u32 {
     let into = match (folder, smart) {
         (Some(true), _) => extras::Into::Folder,
         (_, true) => extras::Into::Smart,
@@ -229,7 +272,7 @@ fn extract_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>,
     let overwrite = state.settings.lock().overwrite;
     jobs::spawn(&app, &state.jobs, move |ctx| {
         let ask = |c: &azcore::read::Conflict| ctx.ask(c);
-        extras::extract_many(&paths, dest.as_deref().map(Path::new), into, overwrite, Some(&ask), &ctx.progress)
+        extras::extract_many(&paths, dest.as_deref().map(Path::new), into, overwrite, save_space.unwrap_or(false), Some(&ask), &ctx.progress)
     })
 }
 
@@ -875,6 +918,8 @@ fn apply_material(app: &AppHandle, window: &tauri::WebviewWindow) {
 
 pub fn run() {
     azcore::util::init();
+    // Interrupted jobs are kept here, next to the settings (`az` uses it too).
+    azcore::journal::set_dir(settings::dir().join("jobs"));
     let args: Vec<String> = std::env::args().collect();
     // Installer hooks
     if args.iter().any(|a| a == "--register") {
@@ -999,6 +1044,11 @@ pub fn run() {
             system_info,
             path_info,
             extract_files,
+            space_check,
+            space_check_file,
+            pending_jobs,
+            resume_job,
+            discard_job,
             scan_archive,
             find_in_archives,
             extract_to_temp,

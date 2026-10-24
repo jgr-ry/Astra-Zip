@@ -136,6 +136,7 @@ pub fn extract_many(
     dest: Option<&Path>,
     into: Into,
     overwrite: Overwrite,
+    save_space: bool,
     ask: Option<&azcore::read::AskFn<'_>>,
     progress: &Progress,
 ) -> Result<Vec<BatchItem>, Error> {
@@ -165,7 +166,7 @@ pub fn extract_many(
                     Into::Folder => parent.join(azcore::paths::archive_stem(path)),
                     Into::Here => parent,
                 };
-                let opts = ExtractOptions { dest: target.clone(), overwrite, ..Default::default() };
+                let opts = ExtractOptions { dest: target.clone(), overwrite, save_space, ..Default::default() };
                 match a.extract(&opts, ask, progress) {
                     Ok(r) => BatchItem { archive: p.clone(), dest: Some(target.to_string_lossy().into_owned()), files: r.files, error: None },
                     Err(Error::Cancelled) => return Err(Error::Cancelled),

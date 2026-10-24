@@ -24,6 +24,7 @@
   import { recents } from './lib/stores/recents.svelte';
   import { passwords } from './lib/stores/passwords.svelte';
   import { updates } from './lib/stores/updates.svelte';
+  import { pending } from './lib/stores/pending.svelte';
   import Setup from './lib/components/setup/Setup.svelte';
   import WhatsNewSheet from './lib/components/sheets/WhatsNewSheet.svelte';
   import ScanSheet from './lib/components/sheets/ScanSheet.svelte';
@@ -51,6 +52,7 @@
       offs.push(await api.listen('app://drag-leave', () => (ui.dragging = false)));
       if (!mini) {
         void recents.refresh();
+        void pending.refresh();
         void passwords.load();
         await updates.start();
       }

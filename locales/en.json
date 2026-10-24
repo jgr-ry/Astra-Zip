@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} is ready to install."
   },
   "whatsNew": {
+    "v0_3_0": [
+      "Extract without needing twice the space: with “Save space”, the archive empties as it is extracted (ZIP, 7z and multi-part RAR) and is deleted at the end.",
+      "Compress without needing twice the space: “Move into the archive” deletes each original as soon as its copy is saved and checked.",
+      "If the computer turns off, crashes or the disk fills up, the job picks up where it stopped: it appears on Home with a Continue button.",
+      ".001, .002… parts are made, split and joined without an extra copy, and adding files to a big ZIP no longer rewrites all of it."
+    ],
     "v0_2_1": [
       "Opens everything WinRAR opens (ISO, CAB, ARJ, LZH, Z, LZ, UUE, ZIPX…), with a WinRAR-style Explorer menu and a “Make default” button.",
       "Dragging files to the desktop or a folder works instantly, even big ones.",

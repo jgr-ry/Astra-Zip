@@ -34,6 +34,8 @@ const BATCH: usize = 512;
 pub(crate) struct Written {
     pub index: usize,
     pub file: Option<File>,
+    /// Its folder is flushed too where names need that (Unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub path: PathBuf,
     pub bytes: u64,
 }

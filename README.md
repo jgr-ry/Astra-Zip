@@ -89,6 +89,17 @@ Medido en un servidor de solo **2 núcleos** con 236 MB repartidos en 10.717 arc
 | Extraer ZIP | `unzip`: 1,51 s | **0,54 s** |
 | Crear TAR.GZ | `tar czf`: 4,73 s, 28,4 MB | **1,65 s**, 28,0 MB |
 
+### Sin doble espacio y a prueba de apagones
+
+El problema de siempre con juegos y descargas grandes: para extraer un archivo de 60 GB hacen falta 60 GB más, y para comprimir, otra copia entera. Astra Zip no lo necesita:
+
+- **Extraer ahorrando espacio** (ZIP, 7z y RAR por partes): el archivo comprimido se va vaciando a medida que salen los archivos y se borra al terminar. En NTFS se liberan los trozos ya extraídos sin mover nada; en FAT32/exFAT se extrae desde el final y el archivo se va recortando; en los RAR por partes cada `.partN.rar` se borra en cuanto todo lo que contiene está fuera. Si no cabe, Astra Zip lo detecta antes de empezar y lo ofrece.
+- **Mover al archivo comprimido** (ZIP): cada original se borra solo cuando su copia está escrita, comprobada leyéndola de nuevo y anotada en el diario.
+- **Partes .001/.002…** se escriben directamente en partes, y dividir o unir trabaja recortando y añadiendo en el sitio, sin copia entera. Añadir archivos a un ZIP grande escribe solo lo nuevo.
+- **Reanudar**: extraer, comprimir moviendo, dividir, unir y añadir llevan un diario en disco. Si se va la luz, se cuelga el PC o se llena el disco, al volver aparecen en *Inicio › Trabajos interrumpidos* con **Continuar**. También desde la consola: `az jobs`, `az resume`.
+- **El orden que lo hace seguro**: nada se libera del archivo comprimido (ni se borra un original) hasta que su copia está en el disco de verdad (`fsync`) y anotada en el diario. Un corte en cualquier momento deja siempre una de las dos copias. Un archivo dañado nunca se libera; un ZIP que no pudo vaciarse del todo se queda como un ZIP válido con solo lo que faltaba. Se comprueban antes el espacio libre, el límite de 4 GB de FAT32, si el archivo se puede modificar y si destino y archivo están en el mismo disco.
+- **Cuándo no se puede ahorrar espacio** (y Astra Zip lo explica): formatos de un solo flujo como `.tar.gz`, 7z o RAR sólidos de un único bloque y RAR de un solo volumen.
+
 ### Seguridad
 
 - **Ninguna ruta sale de la carpeta de destino**: se bloquean `../`, las rutas absolutas y las unidades `C:`.
@@ -167,6 +178,12 @@ Astra Zip is a fast archive manager with an Apple-style interface, meant to repl
 - its own parallel ZIP writer, with chunk-parallel Deflate;
 - ZIP64;
 - AES-256 encryption.
+
+**No double space, and safe against power cuts:**
+- *Save space* extraction (ZIP, 7z, multi-part RAR): the archive empties as files come out and is gone at the end (sparse holes on NTFS, cutting from the end on FAT32/exFAT, deleting each `.partN.rar` once it is used up).
+- *Move into the archive* (ZIP): each original is deleted only once its copy is written, read back and journaled.
+- Split archives are written straight into their pieces; split and join work in place; adding to a ZIP appends in place.
+- Every long job is journaled: after a power cut, crash or full disk it continues from *Home › Interrupted jobs* (or `az jobs` / `az resume`). Nothing is released or deleted before its copy is flushed to disk and journaled.
 
 **Other tools:**
 - edits ZIPs without recompressing;

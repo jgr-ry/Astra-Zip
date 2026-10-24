@@ -21,6 +21,7 @@ import { jobs, type JobKind } from './jobs.svelte';
 import { settings } from './settings.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { pending } from './pending.svelte';
 import { recents } from './recents.svelte';
 import { i18n, t } from '../i18n/index.svelte';
 import { hostBasename, hostDirname, joinPath, minimalSelection, stripArchiveExt, type Node } from '../util/tree';
@@ -46,7 +47,42 @@ export function reportError(e: unknown, title?: string) {
     toasts.info(t('toast.cancelled'));
     return;
   }
+  // Kept to be continued: say so, and list it with the interrupted jobs.
+  if (err.kind === 'paused' || err.kind === 'diskFull') {
+    void pending.refresh();
+    const action = { label: t('pending.resume'), run: () => void pending.resumeLatest() };
+    if (err.kind === 'paused') toasts.show({ message: t('toast.paused'), tone: 'info', action });
+    else toasts.error(errorMessage(err), t('toast.diskFull'), action);
+    return;
+  }
+  if (err.kind === 'noSpace' && err.needed !== undefined && err.free !== undefined) {
+    toasts.error(title ?? errorMessage(err), t('extract.noSpaceText', { needed: i18n.size(err.needed), free: i18n.size(err.free) }));
+    return;
+  }
   toasts.error(title ?? errorMessage(err), err.message);
+}
+
+/**
+ * Runs an extraction. When the destination's disk is too small but the
+ * archive can be used up as it is extracted, offers that and runs again.
+ */
+export async function runExtract(id: number, options: ExtractOptions, name: string, deleteAfter = false): Promise<ExtractReport> {
+  const go = (o: ExtractOptions) => jobs.run<ExtractReport>(() => api.extract(id, o, deleteAfter && !o.saveSpace), 'extract', name);
+  try {
+    return await go(options);
+  } catch (e) {
+    const err = toAzError(e);
+    if (err.kind !== 'noSpace' || options.saveSpace) throw err;
+    const check = await api.spaceCheck(id, options).catch(() => null);
+    if (!check?.saveSpace) throw err;
+    const ok = await ui.confirm({
+      title: t('extract.noSpaceTitle', { name }),
+      text: `${t('extract.noSpaceText', { needed: i18n.size(check.needed), free: i18n.size(check.free ?? 0) })} ${t('extract.noSpaceOffer', { peak: i18n.size(check.saveSpace.peak) })}`,
+      confirmLabel: t('extract.noSpaceConfirm'),
+    });
+    if (!ok) throw { kind: 'cancelled', message: '' } satisfies AzError;
+    return await go({ ...options, saveSpace: true });
+  }
 }
 
 // ───────── opening ─────────
@@ -176,6 +212,8 @@ export interface ExtractRequest {
   openAfter: boolean;
   /** delete the archive (and volumes) after a clean extraction of everything */
   deleteAfter?: boolean;
+  /** use the archive up while extracting (it is gone at the end) */
+  saveSpace?: boolean;
 }
 
 export async function extract(req: ExtractRequest): Promise<ExtractReport | null> {
@@ -197,13 +235,23 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
       overwrite: req.overwrite,
       keepBroken: false,
       threads: settings.value.threads,
+      saveSpace: !!req.saveSpace && selection.length === 0 && !archive.parents.length,
     };
     const deleteAfter = !!req.deleteAfter && selection.length === 0 && !archive.parents.length;
-    const report = await withPassword(() =>
-      jobs.run<ExtractReport>(() => api.extract(a.id, options, deleteAfter), 'extract', name),
-    );
+    const report = await withPassword(() => runExtract(a.id, options, name, deleteAfter));
     const target = report?.dest ?? dest;
-    if (deleteAfter) {
+    if (report?.archiveRemoved) {
+      if (archive.opened?.id === a.id) {
+        archive.clear();
+        ui.inspector = false;
+        ui.view = 'home';
+      }
+      void recents.refresh();
+      toasts.success(t('extract.savedToast', { name, size: i18n.size(report.freedBytes ?? 0) }), {
+        label: t('common.showInFolder'),
+        run: () => void api.revealPath(target),
+      });
+    } else if (deleteAfter) {
       // the engine deleted and closed the archive (clear it only if it is still the one shown)
       if (archive.opened?.id === a.id) {
         archive.clear();
@@ -264,8 +312,11 @@ export async function compress(options: CreateOptions): Promise<CreateReport | n
   try {
     const report = await jobs.run<CreateReport>(() => api.createArchive(options), 'compress', name);
     const saved = report.inputBytes > 0 ? 1 - report.outputBytes / report.inputBytes : 0;
+    if (report.warnings?.length) toasts.error(t('pending.warnings', { count: report.warnings.length }), report.warnings.slice(0, 3).join('\n'));
     toasts.success(
-      saved > 0.02
+      report.movedFiles
+        ? t('compress.movedToast', { name: hostBasename(report.output), count: report.movedFiles })
+        : saved > 0.02
         ? t('toast.createdSaved', { name: hostBasename(report.output), percent: i18n.percent(saved) })
         : t('toast.created', { name: hostBasename(report.output), time: i18n.duration(report.elapsedMs) }),
       { label: t('common.showInFolder'), run: () => void api.revealPath(report.output) },
@@ -528,9 +579,9 @@ async function standaloneExtract(paths: string[], mode: 'here' | 'smart' | 'fold
     try {
       const dest = mode === 'smart' ? await api.smartDestination(opened.id, parent) : mode === 'folder' ? await api.folderDestination(path) : parent;
       const run = () =>
-        jobs.run<ExtractReport>(
-          () =>
-            api.extract(opened.id, {
+        runExtract(
+          opened.id,
+          {
             dest,
             selection: [],
             base: null,
@@ -538,8 +589,7 @@ async function standaloneExtract(paths: string[], mode: 'here' | 'smart' | 'fold
             overwrite: settings.value.overwrite,
             keepBroken: false,
             threads: settings.value.threads,
-          }),
-          'extract',
+          },
           hostBasename(path),
         );
       let report: ExtractReport;

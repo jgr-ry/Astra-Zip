@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} kann installiert werden."
   },
   "whatsNew": {
+    "v0_3_0": [
+      "Entpacken ohne doppelten Speicherplatz: Mit „Speicherplatz sparen“ leert sich das Archiv beim Entpacken (ZIP, 7z und mehrteilige RAR) und wird am Ende gelöscht.",
+      "Packen ohne doppelten Speicherplatz: „In das Archiv verschieben“ löscht jedes Original, sobald seine Kopie gespeichert und geprüft ist.",
+      "Geht der Computer aus, stürzt er ab oder ist das Laufwerk voll, macht die Aufgabe dort weiter, wo sie aufgehört hat: Sie erscheint unter Start mit Fortsetzen.",
+      "Teile .001, .002 … werden ohne zusätzliche Kopie erstellt, aufgeteilt und zusammengefügt, und Hinzufügen zu einem großen ZIP schreibt es nicht mehr neu."
+    ],
     "v0_2_1": [
       "Öffnet alles, was WinRAR öffnet (ISO, CAB, ARJ, LZH, Z, LZ, UUE, ZIPX…), mit einem Explorer-Menü wie bei WinRAR und der Schaltfläche „Als Standard festlegen“.",
       "Dateien auf den Desktop oder in einen Ordner ziehen klappt sofort, auch bei großen Dateien.",

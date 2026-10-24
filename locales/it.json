@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} è pronta da installare."
   },
   "whatsNew": {
+    "v0_3_0": [
+      "Estrai senza bisogno del doppio dello spazio: con «Risparmia spazio» l’archivio si svuota durante l’estrazione (ZIP, 7z e RAR in più parti) e alla fine viene eliminato.",
+      "Comprimi senza bisogno del doppio dello spazio: «Sposta nell’archivio» elimina ogni originale appena la sua copia è salvata e verificata.",
+      "Se il computer si spegne, si blocca o il disco si riempie, l’operazione riprende da dove si era fermata: compare nella Home con il pulsante Continua.",
+      "Le parti .001, .002… si creano, dividono e uniscono senza copie extra, e aggiungere file a un grande ZIP non lo riscrive più tutto."
+    ],
     "v0_2_1": [
       "Apre tutto ciò che apre WinRAR (ISO, CAB, ARJ, LZH, Z, LZ, UUE, ZIPX…), con un menu di Esplora file come quello di WinRAR e il pulsante «Imposta come predefinita».",
       "Trascinare file sul desktop o in una cartella funziona subito, anche se sono grandi.",

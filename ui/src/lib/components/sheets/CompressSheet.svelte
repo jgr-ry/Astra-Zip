@@ -39,6 +39,7 @@
   let exclude = $state<string[]>(['*.tmp', 'Thumbs.db', '.DS_Store']);
   let smartStore = $state(settings.value.smartStore);
   let deleteSources = $state(false);
+  let moveFiles = $state(false);
   let comment = $state('');
   let sfx = $state(false);
   let busy = $state(false);
@@ -145,7 +146,8 @@
       comment: isZip || is7z ? comment : '',
       exclude,
       smartStore,
-      deleteSources,
+      deleteSources: deleteSources && !(isZip && moveFiles),
+      moveFiles: isZip && moveFiles,
       rootFolder: null,
       overwrite: false,
       sfx: isSfx,
@@ -373,12 +375,21 @@
           </div>
         {/if}
         <div class="row">
+          <span class="label">
+            {t('compress.moveFiles')}
+            <small>{isZip ? t('compress.moveFilesHint') : t('compress.moveFilesZipOnly')}</small>
+          </span>
+          <Toggle checked={isZip && moveFiles} disabled={!isZip} label={t('compress.moveFiles')} onchange={(v: boolean) => (moveFiles = v)} />
+        </div>
+        {#if !(isZip && moveFiles)}
+        <div class="row">
           <span class="label" class:danger={deleteSources}>
             {t('compress.deleteSources')}
             {#if deleteSources}<small class="warn"><Icon name="warning" size={12} />{t('compress.deleteSourcesWarn')}</small>{/if}
           </span>
           <Toggle bind:checked={deleteSources} label={t('compress.deleteSources')} />
         </div>
+        {/if}
       </div>
     </div>
 

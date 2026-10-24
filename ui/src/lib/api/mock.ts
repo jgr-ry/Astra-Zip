@@ -1,5 +1,6 @@
 // A realistic fake backend so the whole UI runs in a plain browser.
 import type {
+  PendingJob,
   Backend,
   ConflictChoice,
   CreateOptions,
@@ -99,6 +100,15 @@ export function createMockBackend(): Backend {
     hashDemo.get('update') ??
     (demoName === 'updates-uptodate' ? 'uptodate' : demoName === 'updates-error' ? 'error' : demoName === 'updates-notconfigured' ? 'notconfigured' : 'available');
   let installing = false;
+  // #demo=pending: jobs a power cut left behind
+  let pendingList: PendingJob[] =
+    demoName === 'pending'
+      ? [
+          { id: 'a1', created: 1792850000, kind: 'extract', archive: `${D.DOWNLOADS}\\Cyberpunk 2077.part1.rar`, target: 'D:\\Juegos\\Cyberpunk 2077', bytesTotal: 71_400_000_000, bytesDone: 31_900_000_000, filesTotal: 1840, filesDone: 902, consuming: true, moving: false, needsPassword: false },
+          { id: 'b2', created: 1792851000, kind: 'create', archive: `${D.DESKTOP}\\Partidas guardadas.zip`, target: `${D.DESKTOP}\\Partidas guardadas`, bytesTotal: 9_800_000_000, bytesDone: 4_100_000_000, filesTotal: 320, filesDone: 141, consuming: false, moving: true, needsPassword: false },
+          { id: 'c3', created: 1792852000, kind: 'extract', archive: D.DEMO_ARCHIVE, target: `${D.DOWNLOADS}\\Proyecto Aurora`, bytesTotal: 640_000_000, bytesDone: 220_000_000, filesTotal: 60, filesDone: 21, consuming: false, moving: false, needsPassword: true },
+        ]
+      : [];
   let whatsNewShown = demoName !== 'whatsnew';
 
   let settings: Settings = (() => {
@@ -343,15 +353,62 @@ export function createMockBackend(): Backend {
         phase: 'extract',
         durationMs: 2200,
         conflictAt:
-          options.overwrite === 'ask' && readme ? { index: Math.min(4, files.length - 1), archivePath: readme.path, dest: options.dest } : null,
+          options.overwrite === 'ask' && readme && !(demoName.startsWith('lowspace') && !options.saveSpace) ? { index: Math.min(4, files.length - 1), archivePath: readme.path, dest: options.dest } : null,
+        fail: demoName.startsWith('lowspace') && !options.saveSpace ? { kind: 'noSpace', message: 'not enough free space', needed: bytes, free: Math.round(bytes * 0.6) } : undefined,
         result: () => {
-          if (deleteAfter && !options.selection.length) {
+          const used = !!options.saveSpace && !options.selection.length;
+          if ((deleteAfter || used) && !options.selection.length) {
             recents = recents.filter((r) => r.path !== a.path);
             archives.delete(id);
           }
-          return { files: files.length, dirs: 9, bytes, skipped: 0, warnings: [], dest: options.dest, elapsedMs: 2200 };
+          return { files: files.length, dirs: 9, bytes, skipped: 0, warnings: [], dest: options.dest, elapsedMs: 2200, saveSpace: used, archiveRemoved: used, freedBytes: used ? snapshot(a).info.archiveSize : 0 };
         },
       });
+    },
+    async spaceCheck(id, options) {
+      const a = get(id);
+      const needed = selectEntries(a, options.selection).reduce((s, f) => s + f.size, 0);
+      const low = demoName.startsWith('lowspace');
+      const reason = options.selection.length ? 'selection' : a.format === 'sevenZ' ? 'solid' : a.format.startsWith('tar') && a.format !== 'tar' ? 'format' : null;
+      return {
+        needed,
+        free: low ? Math.round(needed * 0.6) : 182_000_000_000,
+        archiveSize: snapshot(a).info.archiveSize,
+        sameDisk: true,
+        fs: 'ntfs',
+        tooLarge: null,
+        saveSpace: reason ? null : { mode: a.format === 'rar' ? 'volumes' : 'punch', peak: Math.round(needed * 0.45) },
+        saveSpaceReason: reason,
+      };
+    },
+    async spaceCheckFile() {
+      return { needed: 4_200_000_000, free: 182_000_000_000, archiveSize: 3_100_000_000, sameDisk: true, fs: 'ntfs', tooLarge: null, saveSpace: { mode: 'punch', peak: 1_300_000_000 }, saveSpaceReason: null };
+    },
+    async pendingJobs() {
+      return pendingList;
+    },
+    async resumeJob(id, password) {
+      const p = pendingList.find((j) => j.id === id);
+      if (!p) throw err('other', 'Ese trabajo ya no existe.');
+      const fail = p.needsPassword && password !== D.MOCK_PASSWORD ? err('wrongPassword', 'La contraseña no es correcta.') : undefined;
+      return runJob({
+        files: [hostBasename(p.archive)],
+        bytes: p.bytesTotal - p.bytesDone,
+        phase: p.kind === 'create' ? 'compress' : 'extract',
+        durationMs: 2000,
+        fail,
+        result: () => {
+          pendingList = pendingList.filter((j) => j.id !== id);
+          if (p.kind === 'create') return { kind: 'create', output: p.archive, volumes: [p.archive], files: p.filesTotal, inputBytes: p.bytesTotal, outputBytes: Math.round(p.bytesTotal * 0.7), elapsedMs: 2000, movedFiles: p.filesTotal, warnings: [] };
+          return { kind: 'extract', files: p.filesTotal, dirs: 4, bytes: p.bytesTotal, skipped: 0, warnings: [], dest: p.target, elapsedMs: 2000, saveSpace: p.consuming, archiveRemoved: p.consuming, freedBytes: p.consuming ? Math.round(p.bytesTotal * 0.6) : 0 };
+        },
+      });
+    },
+    async discardJob(id) {
+      return runJob({ files: [], bytes: 1, phase: 'extract', durationMs: 600, result: () => {
+        pendingList = pendingList.filter((j) => j.id !== id);
+        return null;
+      } });
     },
     async extractFiles(paths, dest, smart, folder = false) {
       const items: BatchItem[] = paths.map((p, i) => {

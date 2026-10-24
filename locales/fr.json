@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} est prête à être installée."
   },
   "whatsNew": {
+    "v0_3_0": [
+      "Extraire sans avoir besoin du double d’espace : avec « Économiser l’espace », l’archive se vide pendant l’extraction (ZIP, 7z et RAR en plusieurs parties) et est supprimée à la fin.",
+      "Compresser sans avoir besoin du double d’espace : « Déplacer dans l’archive » supprime chaque original dès que sa copie est enregistrée et vérifiée.",
+      "Si l’ordinateur s’éteint, plante ou si le disque est plein, la tâche reprend là où elle s’était arrêtée : elle apparaît dans l’Accueil avec le bouton Reprendre.",
+      "Les parties .001, .002… sont créées, divisées et assemblées sans copie supplémentaire, et ajouter des fichiers à un gros ZIP ne le réécrit plus en entier."
+    ],
     "v0_2_1": [
       "Ouvre tout ce qu'ouvre WinRAR (ISO, CAB, ARJ, LZH, Z, LZ, UUE, ZIPX…), avec un menu de l'Explorateur comme celui de WinRAR et un bouton « Définir par défaut ».",
       "Glisser des fichiers vers le bureau ou un dossier fonctionne immédiatement, même volumineux.",

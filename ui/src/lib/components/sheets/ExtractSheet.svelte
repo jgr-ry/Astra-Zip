@@ -7,8 +7,8 @@
   import { ui, type ExtractSheetState } from '../../stores/ui.svelte';
   import { archive } from '../../stores/archive.svelte';
   import { settings } from '../../stores/settings.svelte';
-  import { t } from '../../i18n/index.svelte';
-  import { api, type Overwrite } from '../../api';
+  import { i18n, t, type MessageKey } from '../../i18n/index.svelte';
+  import { api, type Overwrite, type SpaceCheck } from '../../api';
   import { defaultDest, destinations, extract } from '../../stores/actions';
   import { extension, hostBasename, hostJoin, stripArchiveExt } from '../../util/tree';
 
@@ -28,6 +28,33 @@
   let deleteAfter = $state(false);
   let busy = $state(false);
   const canDelete = $derived(what === 'all' && !archive.parents.length);
+
+  // Room on the destination's disk, and whether the archive can be used up
+  // while extracting (no room needed for both).
+  let space = $state<SpaceCheck | null>(null);
+  let saveSpace = $state(false);
+  let saveTouched = false;
+  const short = $derived(!!space && space.free !== null && space.needed > space.free);
+  const canSave = $derived(!!space?.saveSpace && !archive.parents.length);
+  $effect(() => {
+    const target = dest.trim();
+    const sel = what === 'sel' ? st.selection : [];
+    const flat = flatten;
+    if (!target) return;
+    const id = a.id;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await api.spaceCheck(id, { dest: target, selection: sel, base: null, flatten: flat, overwrite: 'replace', keepBroken: false, threads: 0 });
+        space = r;
+        // Not enough room but saving space works: switch it on (unless the user chose).
+        if (!saveTouched) saveSpace = !!r.saveSpace && r.free !== null && r.needed > r.free;
+      } catch {
+        space = null;
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  });
+  const reason = $derived(space?.saveSpaceReason ? (`extract.saveSpaceWhy.${space.saveSpaceReason}` as MessageKey) : null);
 
   // predicted final folder (the engine decides with smartDestination; this is only a preview)
   const singleTop = $derived((archive.tree?.root.children.length ?? 0) === 1 && archive.tree?.root.children[0].isDir);
@@ -56,7 +83,8 @@
       flatten,
       overwrite,
       openAfter,
-      deleteAfter: canDelete && deleteAfter,
+      deleteAfter: canDelete && deleteAfter && !(canSave && saveSpace),
+      saveSpace: canSave && saveSpace,
     };
     ui.sheet = null;
     await extract(req);
@@ -138,7 +166,48 @@
         <span class="label">{t('extract.openAfter')}</span>
         <Toggle bind:checked={openAfter} label={t('extract.openAfter')} />
       </div>
-      {#if canDelete}
+      {#if space}
+        <div class="row space" class:short>
+          <span class="label">
+            <span class="tnum">{t('extract.spaceNeeded', { size: i18n.size(space.needed) })}</span>
+            {#if space.free !== null}
+              <small class:warn-text={short}>
+                {#if short}<Icon name="warning" size={12} />{t('extract.spaceShort', { size: i18n.size(space.needed - space.free) })}{:else}{t('extract.spaceFree', { size: i18n.size(space.free) })}{/if}
+              </small>
+            {/if}
+          </span>
+        </div>
+        {#if space.tooLarge}
+          <div class="row warn">
+            <span class="label"><small class="warn-text"><Icon name="warning" size={12} />{t('extract.tooLargeFat32', { name: space.tooLarge })}</small></span>
+          </div>
+        {/if}
+        {#if !archive.parents.length && (canSave || what === 'all')}
+          <div class="row" class:on={canSave && saveSpace}>
+            <span class="label">
+              {t('extract.saveSpace')}
+              <small>
+                {#if canSave}
+                  {t('extract.saveSpaceHint')}
+                  {#if saveSpace && space.saveSpace}<br />{t('extract.saveSpacePeak', { size: i18n.size(space.saveSpace.peak) })}{/if}
+                {:else if reason}
+                  {t(reason)}
+                {/if}
+              </small>
+            </span>
+            <Toggle
+              checked={canSave && saveSpace}
+              disabled={!canSave}
+              label={t('extract.saveSpace')}
+              onchange={(v: boolean) => {
+                saveTouched = true;
+                saveSpace = v;
+              }}
+            />
+          </div>
+        {/if}
+      {/if}
+      {#if canDelete && !(canSave && saveSpace)}
         <div class="row" class:warn={deleteAfter}>
           <span class="label">
             {t('extract.deleteAfter')}
@@ -223,6 +292,16 @@
     flex: 1;
   }
   .row.warn {
+    background: color-mix(in srgb, var(--orange) 8%, transparent);
+  }
+  .row.on {
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+  }
+  .space .label {
+    display: grid;
+    gap: 1px;
+  }
+  .space.short {
     background: color-mix(in srgb, var(--orange) 8%, transparent);
   }
   .warn-text {

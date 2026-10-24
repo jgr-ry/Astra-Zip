@@ -11,6 +11,7 @@ mod lzh;
 pub(crate) mod lzw;
 mod plan;
 mod rar;
+#[cfg(feature = "rar")]
 mod rarvol;
 mod sevenz;
 mod single;
@@ -258,6 +259,10 @@ impl Archive {
     pub fn extract(&mut self, opts: &ExtractOptions, ask: Option<&plan::AskFn<'_>>, progress: &Progress) -> Result<ExtractReport> {
         progress.set_phase("plan");
         fs::create_dir_all(&opts.dest).map_err(|e| Error::at(&opts.dest, e))?;
+        // Room and FAT32 first, before asking about any existing file.
+        if ask.is_some() && opts.overwrite == Overwrite::Ask {
+            job::preflight(&plan::plan(self.reader.entries(), &ExtractOptions { overwrite: Overwrite::Replace, ..opts.clone() }, None)?, opts)?;
+        }
         let plan = plan::plan(self.reader.entries(), opts, ask)?;
         job::preflight(&plan, opts)?;
         let volumes = job::volume_lens(&self.volume_paths());
@@ -470,6 +475,7 @@ pub(crate) fn write_file(target: &Target, data: &mut dyn Read, ctx: &Ctx) -> Res
 }
 
 /// Hands a file some other code wrote (UnRAR) to the journal's flusher.
+#[cfg(feature = "rar")]
 pub(crate) fn written_elsewhere(target: &Target, ctx: &Ctx) {
     let Some(d) = ctx.durable else { return };
     // Flushing needs a handle with write access; a read-only file is let go

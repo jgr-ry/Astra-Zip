@@ -454,7 +454,7 @@ pub(crate) fn settle(journal: Journal, job: CreateJob, steps: &[serde_json::Valu
     let names: HashSet<String> = recs.iter().map(Rec::name).collect();
     let sources: Vec<PathBuf> = job.options.sources.iter().filter(|s| fs::symlink_metadata(s).is_ok()).cloned().collect();
     if !sources.is_empty() {
-        if let Ok(c) = collect(&sources, &job.options.exclude, job.options.root_folder.as_deref(), &[job.output.clone()], &Progress::new()) {
+        if let Ok(c) = collect(&sources, &job.options.exclude, job.options.root_folder.as_deref(), std::slice::from_ref(&job.output), &Progress::new()) {
             let by_name: HashMap<String, &Rec> = recs.iter().map(|r| (r.name(), r)).collect();
             for item in c.items.iter().filter(|i| names.contains(&i.name)) {
                 if let (Some(p), Some(r)) = (&item.path, by_name.get(&item.name)) {
