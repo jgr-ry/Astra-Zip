@@ -229,7 +229,11 @@ mod imp {
     }
 
     pub fn file_id(p: &Path) -> Option<(u64, u64)> {
-        std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+        let m = std::fs::metadata(p).ok()?;
+        // The number of a deleted file is handed out again at once (ext4), so
+        // the creation time, where the disk keeps it, is part of the identity.
+        let born = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+        Some((m.dev() ^ born, m.ino()))
     }
 
     pub fn link_count(p: &Path) -> Option<u64> {
