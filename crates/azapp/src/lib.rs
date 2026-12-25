@@ -213,9 +213,10 @@ fn extract(app: AppHandle, state: State<'_, AppState>, id: u32, options: Extract
         // "Delete the archive after extracting": only after a clean, complete run.
         if delete_after.unwrap_or(false) && report.warnings.is_empty() && report.skipped == 0 && options.selection.is_empty() {
             let path = o.path();
+            let volumes = a.volume_paths();
             let old = slot.take();
             drop(old);
-            if let Err(e) = extras::delete_archive(&path) {
+            if let Err(e) = extras::delete_archive(&volumes) {
                 // Not deleted (in use, read-only…): keep the archive usable.
                 *slot = open_with_password(&path, o.password().as_deref()).ok();
                 return Err(Error::at(&path, e));

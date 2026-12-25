@@ -118,6 +118,8 @@ pub struct BatchItem {
     pub dest: Option<String>,
     pub files: u64,
     pub error: Option<Error>,
+    /// Files that could not be extracted though the rest came out.
+    pub warnings: Vec<String>,
 }
 
 /// Extracts several archives, each into its own folder ("smart") or all into
@@ -168,12 +170,12 @@ pub fn extract_many(
                 };
                 let opts = ExtractOptions { dest: target.clone(), overwrite, save_space, ..Default::default() };
                 match a.extract(&opts, ask, progress) {
-                    Ok(r) => BatchItem { archive: p.clone(), dest: Some(target.to_string_lossy().into_owned()), files: r.files, error: None },
+                    Ok(r) => BatchItem { archive: p.clone(), dest: Some(target.to_string_lossy().into_owned()), files: r.files, error: None, warnings: r.warnings },
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
-                    Err(e) => BatchItem { archive: p.clone(), dest: None, files: 0, error: Some(e) },
+                    Err(e) => BatchItem { archive: p.clone(), dest: None, files: 0, error: Some(e), warnings: Vec::new() },
                 }
             }
-            Err(e) => BatchItem { archive: p.clone(), dest: None, files: 0, error: Some(e) },
+            Err(e) => BatchItem { archive: p.clone(), dest: None, files: 0, error: Some(e), warnings: Vec::new() },
         };
         out.push(item);
         progress.reset_done();
@@ -182,9 +184,8 @@ pub fn extract_many(
 }
 
 /// Deletes an archive and all its volumes.
-pub fn delete_archive(path: &Path) -> std::io::Result<()> {
-    let pieces = azcore::source::volume_set(path);
-    for p in &pieces {
+pub fn delete_archive(volumes: &[PathBuf]) -> std::io::Result<()> {
+    for p in volumes {
         std::fs::remove_file(p)?;
     }
     Ok(())

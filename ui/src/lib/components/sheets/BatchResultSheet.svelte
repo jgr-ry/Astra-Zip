@@ -10,6 +10,7 @@
   let { state: st }: { state: BatchResultSheetState } = $props();
   const ok = $derived(st.items.filter((i) => !i.error).length);
   const failed = $derived(st.items.length - ok);
+  const damaged = $derived(st.items.some((i) => !!i.warnings?.length));
   import { errorMessage, extractBatch } from '../../stores/actions';
   import type { BatchItem } from '../../api';
 
@@ -32,7 +33,7 @@
   onclose={() => (ui.sheet = null)}
 >
   {#snippet icon()}
-    <div class="sheet-ico" class:warn={failed > 0}><Icon name={failed ? 'warning' : 'checkCircle'} size={22} stroke={1.7} /></div>
+    <div class="sheet-ico" class:warn={failed > 0 || damaged}><Icon name={failed || damaged ? 'warning' : 'checkCircle'} size={22} stroke={1.7} /></div>
   {/snippet}
 
   <ul class="list">
@@ -43,6 +44,8 @@
           <strong class="truncate" title={it.archive}>{hostBasename(it.archive)}</strong>
           {#if it.error}
             <span class="e truncate" title={it.error.message}><Icon name="xCircle" size={12} />{errorMessage(it.error)}</span>
+          {:else if it.warnings?.length}
+            <span class="e truncate" title={it.warnings.join('\n')}><Icon name="warning" size={12} />{t('pending.warnings', { count: it.warnings.length })}</span>
           {:else}
             <span class="d truncate" title={it.dest ?? ''}><Icon name="chevronRight" size={10} stroke={2} />{it.dest}</span>
           {/if}

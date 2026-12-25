@@ -210,7 +210,8 @@ pub fn volume_set(path: &Path) -> Vec<PathBuf> {
     let Some((head, tail)) = name.rsplit_once('.') else {
         return vec![path.to_path_buf()];
     };
-    if tail.len() != 3 || !tail.bytes().all(|b| b.is_ascii_digit()) {
+    // Three digits, more from the thousandth piece on.
+    if tail.len() < 3 || !tail.bytes().all(|b| b.is_ascii_digit()) {
         return vec![path.to_path_buf()];
     }
     let start: u32 = tail.parse().unwrap_or(1);
@@ -218,12 +219,16 @@ pub fn volume_set(path: &Path) -> Vec<PathBuf> {
         // Opening ".003" means the set, from its first part.
         let first = path.with_file_name(format!("{head}.001"));
         if first.exists() {
-            return volume_set(&first);
+            let set = volume_set(&first);
+            // ("notes.2024" next to a "notes.001" is not one of its pieces.)
+            if tail.len() == 3 || set.iter().any(|p| p == path) {
+                return set;
+            }
         }
         return vec![path.to_path_buf()];
     }
     let mut out = Vec::new();
-    for i in 1..=999u32 {
+    for i in 1u32.. {
         let p = path.with_file_name(format!("{head}.{i:03}"));
         if !p.exists() {
             break;

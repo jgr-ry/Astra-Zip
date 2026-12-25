@@ -316,7 +316,7 @@ impl Write for Crc {
 }
 
 /// Deletes an original that is still exactly what went into the archive.
-fn delete_original(o: &Origin) -> io::Result<bool> {
+pub(super) fn delete_original(o: &Origin) -> io::Result<bool> {
     let meta = match fs::symlink_metadata(&o.path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),

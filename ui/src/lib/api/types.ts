@@ -399,6 +399,8 @@ export interface BatchItem {
   dest: string | null;
   files: number;
   error: AzError | null;
+  /** files that could not be extracted (damaged…) though the rest came out */
+  warnings?: string[];
 }
 
 export interface ScanReport {

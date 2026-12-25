@@ -31,7 +31,7 @@ pub fn piece(path: &Path, n: u32) -> PathBuf {
 
 /// Removes `x.zip.001`, `.002`… left from an earlier split of the same name.
 pub fn remove_pieces(path: &Path) {
-    for n in 1..=999 {
+    for n in 1.. {
         let p = piece(path, n);
         if fs::remove_file(&p).is_err() && !p.exists() && n > 1 {
             break;
@@ -272,6 +272,10 @@ pub fn split(path: &Path, size: u64, progress: &Progress) -> Result<Vec<PathBuf>
         return Ok(vec![path.to_path_buf()]);
     }
     let first = piece(path, 1);
+    // Pieces that are already there may be of another file: never replaced.
+    if let Some(taken) = (1..=total.div_ceil(size)).map(|k| piece(path, k as u32)).find(|p| p.exists()) {
+        return Err(Error::at(&taken, io::Error::from(io::ErrorKind::AlreadyExists)));
+    }
     let job = PieceJob { first: first.clone(), size, total, pieces: Vec::new(), output: path.to_path_buf(), join: false };
     let journal = Journal::create(&crate::resume::JobRecord::Pieces(Box::new(job.clone())))?;
     // From here on the set always reads right: `.001` plus the pieces cut off its end.
@@ -331,7 +335,7 @@ fn carve(job: &PieceJob, progress: &Progress) -> Result<Vec<PathBuf>> {
         progress.file_done();
     }
     // Higher-numbered pieces from an older, longer split don't belong to this set.
-    for k in n + 1..=999 {
+    for k in n + 1.. {
         let stale = piece(&head, k as u32);
         if !stale.exists() {
             break;

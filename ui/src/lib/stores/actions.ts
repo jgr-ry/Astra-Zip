@@ -85,6 +85,13 @@ export async function runExtract(id: number, options: ExtractOptions, name: stri
   }
 }
 
+/** Files that could not be extracted (damaged, links…): the job itself doesn't fail for them. */
+function warnMissing(report: ExtractReport | null): boolean {
+  if (!report?.warnings?.length) return false;
+  toasts.error(t('pending.warnings', { count: report.warnings.length }), report.warnings.slice(0, 3).join('\n'));
+  return true;
+}
+
 // ───────── opening ─────────
 
 export async function openArchive(path: string): Promise<boolean> {
@@ -243,6 +250,7 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
     const deleteAfter = !!req.deleteAfter && selection.length === 0 && !archive.parents.length;
     const report = await withPassword(() => runExtract(a.id, options, name, deleteAfter));
     const target = report?.dest ?? dest;
+    const incomplete = warnMissing(report) || !!report?.skipped;
     if (report?.archiveRemoved) {
       if (archive.opened?.id === a.id) {
         archive.clear();
@@ -254,7 +262,7 @@ export async function extract(req: ExtractRequest): Promise<ExtractReport | null
         label: t('common.showInFolder'),
         run: () => void api.revealPath(target),
       });
-    } else if (deleteAfter) {
+    } else if (deleteAfter && !incomplete) {
       // the engine deleted and closed the archive (clear it only if it is still the one shown)
       if (archive.opened?.id === a.id) {
         archive.clear();
@@ -607,6 +615,7 @@ async function standaloneExtract(paths: string[], mode: 'here' | 'smart' | 'fold
         if (!ok) throw { kind: 'cancelled', message: '' } satisfies AzError;
         report = await run();
       }
+      if (warnMissing(report)) allOk = false;
       if (!standalone) {
         toasts.success(t('toast.extracted', { time: i18n.duration(lastElapsed(report)) }), {
           label: t('common.showInFolder'),
@@ -632,7 +641,7 @@ async function batchStartup(paths: string[], mode: 'here' | 'smart' | 'folder', 
     void api.window.setCompact(true);
   }
   const items = await extractBatch(paths, null, mode === 'smart', { silent: standalone, folder: mode === 'folder' });
-  const ok = !!items && items.every((i) => !i.error);
+  const ok = !!items && items.every((i) => !i.error && !i.warnings?.length);
   if (standalone && !ok && items) {
     void api.window.setCompact(false);
     ui.view = 'home';

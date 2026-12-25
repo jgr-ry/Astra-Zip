@@ -23,12 +23,13 @@ pub fn convert(input: &Path, password: Option<&str>, opts: &CreateOptions, progr
     let out_dir = opts.output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let work = tempfile::Builder::new().prefix(".astrazip-convert-").tempdir_in(out_dir).or_else(|_| tempfile::tempdir()).map_err(Error::from_io)?;
     let root = work.path().join("content");
-    {
+    // What could not be read is not in the new archive: the report says so.
+    let missing = {
         progress.set_phase("extract");
         let mut a = Archive::open(input, password)?;
         let eo = ExtractOptions { dest: root.clone(), overwrite: Overwrite::Replace, threads: opts.threads, ..Default::default() };
-        a.extract(&eo, None, progress)?;
-    }
+        a.extract(&eo, None, progress)?.warnings
+    };
     progress.reset_done();
     let mut sources: Vec<PathBuf> = std::fs::read_dir(&root)?.flatten().map(|e| e.path()).collect();
     sources.sort();
@@ -36,7 +37,9 @@ pub fn convert(input: &Path, password: Option<&str>, opts: &CreateOptions, progr
         return Err(Error::Other("the archive is empty".into()));
     }
     let co = CreateOptions { sources, ..opts.clone() };
-    create(&co, progress)
+    let mut report = create(&co, progress)?;
+    report.warnings.splice(0..0, missing);
+    Ok(report)
 }
 
 #[derive(Debug, Clone, Serialize)]

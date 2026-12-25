@@ -719,3 +719,82 @@ fn self_extracting_exe_is_a_valid_zip() {
     );
     assert!(pw.is_err());
 }
+
+#[test]
+fn converting_a_damaged_archive_says_what_is_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a.txt"), tmp.path().join("b.txt"));
+    fs::write(&a, "good").unwrap();
+    fs::write(&b, "THIS-ONE-BREAKS").unwrap();
+    let z = tmp.path().join("d.zip");
+    create(&CreateOptions { output: z.clone(), sources: vec![a, b], level: Level::Store, zip_method: ZipMethod::Store, ..Default::default() }, &Progress::new()).unwrap();
+    let mut raw = fs::read(&z).unwrap();
+    let at = raw.windows(15).position(|w| w == b"THIS-ONE-BREAKS").unwrap();
+    raw[at] ^= 0xFF;
+    fs::write(&z, raw).unwrap();
+    let out = tmp.path().join("d.7z");
+    let rep = azcore::convert(&z, None, &CreateOptions { output: out, format: Format::SevenZ, ..Default::default() }, &Progress::new()).unwrap();
+    assert_eq!(rep.files, 1);
+    assert!(rep.warnings.iter().any(|w| w.contains("b.txt")), "{:?}", rep.warnings);
+}
+
+#[test]
+fn more_than_999_pieces_can_be_read_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("a.bin");
+    let data = azcore::tools::bench_data(120_000);
+    fs::write(&src, &data).unwrap();
+    let out = tmp.path().join("a.zip");
+    let o = CreateOptions { output: out, sources: vec![src], level: Level::Store, zip_method: ZipMethod::Store, volume_size: Some(100), ..Default::default() };
+    let rep = create(&o, &Progress::new()).unwrap();
+    assert!(rep.volumes.len() > 1000);
+    let mut a = Archive::open(&rep.volumes[0], None).unwrap();
+    let dest = tmp.path().join("x");
+    a.extract(&ExtractOptions { dest: dest.clone(), ..Default::default() }, None, &Progress::new()).unwrap();
+    assert_eq!(fs::read(dest.join("a.bin")).unwrap(), data);
+    drop(a);
+    // The last piece finds its set too, and joining takes every piece.
+    assert_eq!(azcore::source::volume_set(rep.volumes.last().unwrap()).len(), rep.volumes.len());
+    let joined = azcore::volumes::join(&rep.volumes[0], &Progress::new()).unwrap();
+    assert!(Archive::open(&joined, None).is_ok());
+}
+
+#[test]
+fn splitting_never_replaces_another_files_pieces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("video.mp4");
+    fs::write(&f, vec![1u8; 250]).unwrap();
+    // Pieces of something else, under the same name.
+    fs::write(tmp.path().join("video.mp4.001"), "other").unwrap();
+    fs::write(tmp.path().join("video.mp4.002"), "other").unwrap();
+    let r = azcore::volumes::split(&f, 100, &Progress::new());
+    assert_eq!(fs::read(tmp.path().join("video.mp4.001")).unwrap(), b"other");
+    assert_eq!(fs::read(tmp.path().join("video.mp4.002")).unwrap(), b"other");
+    assert!(r.is_err());
+    assert_eq!(fs::read(&f).unwrap(), vec![1u8; 250], "the file stays whole");
+}
+
+/// Something edited while the archive was being made is not in it as it is now.
+#[test]
+fn delete_sources_keeps_a_file_that_changed_meanwhile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let (doc, big) = (proj.join("a.txt"), proj.join("big.bin"));
+    fs::write(&doc, "first").unwrap();
+    fs::write(&big, azcore::tools::bench_data(64 << 20)).unwrap();
+    let progress = Progress::new();
+    let (p, d) = (progress.clone(), doc.clone());
+    let editor = std::thread::spawn(move || {
+        while p.snapshot().phase != "verify" {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        fs::write(d, "first, and what I added later").unwrap();
+    });
+    let o = CreateOptions { output: tmp.path().join("p.zip"), sources: vec![proj], delete_sources: true, ..Default::default() };
+    let rep = create(&o, &progress).unwrap();
+    editor.join().unwrap();
+    assert!(!big.exists());
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "first, and what I added later");
+    assert!(rep.warnings.iter().any(|w| w.contains("a.txt")), "{:?}", rep.warnings);
+}

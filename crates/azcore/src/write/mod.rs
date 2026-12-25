@@ -254,7 +254,11 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
         return moving::create_moving(opts, &output, collected, stub.as_deref(), crate::read::threads(opts.threads), progress);
     }
     // What "delete the originals" may delete: exactly what went into the archive.
-    let added_files: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.path.clone()).collect() } else { Vec::new() };
+    let added_files: Vec<crate::zipw::build::Origin> = if opts.delete_sources {
+        collected.items.iter().filter_map(|i| i.path.clone().map(|path| crate::zipw::build::Origin { path, size: i.size, mtime: i.mtime })).collect()
+    } else {
+        Vec::new()
+    };
     let added_dirs: Vec<PathBuf> = if opts.delete_sources { collected.items.iter().filter_map(|i| i.dir_path.clone()).collect() } else { Vec::new() };
 
     let files = collected.files;
@@ -292,6 +296,7 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
     let volumes = out.0.take().expect("open").finish(&output).map_err(|e| Error::at(&output, e))?;
     let output_bytes = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
 
+    let mut warnings = Vec::new();
     if opts.delete_sources {
         progress.set_phase("verify");
         let mut a = crate::read::Archive::open(&volumes[0], opts.password.as_deref())?;
@@ -301,8 +306,13 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
         }
         let keep: Vec<PathBuf> = volumes.iter().map(|v| canon(v)).collect();
         for f in &added_files {
-            if !keep.contains(&canon(f)) {
-                fs::remove_file(f).map_err(|e| Error::at(f, e))?;
+            if keep.contains(&canon(&f.path)) {
+                continue;
+            }
+            match moving::delete_original(f) {
+                Ok(true) => {}
+                Ok(false) => warnings.push(format!("{} changed while it was being compressed, so it was kept", f.path.display())),
+                Err(e) => warnings.push(format!("{} could not be deleted: {e}", f.path.display())),
             }
         }
         // Folders only when empty now (excluded files, or the archive itself, stay).
@@ -313,5 +323,5 @@ pub fn create(opts: &CreateOptions, progress: &Progress) -> Result<CreateReport>
         }
     }
     let first = volumes[0].clone();
-    Ok(CreateReport { output: first, volumes, files, input_bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms, moved_files: 0, warnings: Vec::new() })
+    Ok(CreateReport { output: first, volumes, files, input_bytes, output_bytes, elapsed_ms: progress.snapshot().elapsed_ms, moved_files: 0, warnings })
 }

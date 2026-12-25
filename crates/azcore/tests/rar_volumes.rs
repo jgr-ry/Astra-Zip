@@ -192,6 +192,8 @@ fn volumes_go_as_they_are_used_up() {
         let vols = write_set(&sub, "Juego", &files, 1_500_000, split);
         let dest = sub.join("out");
         let mut a = Archive::open(&vols[0], None).unwrap();
+        // Every part, for whoever deletes the whole set.
+        assert_eq!(a.volume_paths(), vols);
         let r = a.extract(&ExtractOptions { dest: dest.clone(), save_space: true, overwrite: Overwrite::Rename, ..Default::default() }, None, &Progress::new()).unwrap();
         drop(a);
         assert!(r.archive_removed, "{r:?}");
