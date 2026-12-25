@@ -31,7 +31,7 @@ if (-not $Ensayo) {
   if (-not (git branch -r --contains $commit)) { Fail 'Este commit no está en GitHub: haz git push primero.' }
   $visible = & $gh repo view $repo --json visibility --jq .visibility
   if ($LASTEXITCODE -ne 0) { Fail 'No se pudo hablar con GitHub: ejecuta gh auth login.' }
-  if ($visible -ne 'PUBLIC') { Fail "$repo es privado: las copias instaladas no podrían ver sus versiones." }
+  if ($visible -ne 'PUBLIC') { Write-Host "Aviso: $repo es privado; las copias instaladas no verán esta versión hasta que sea público." -ForegroundColor Yellow }
   $there = & $gh api "repos/$repo/releases?per_page=100" --jq '.[].tag_name'
   if ($LASTEXITCODE -ne 0) { Fail 'No se pudieron leer las versiones publicadas.' }
   if ($there -contains $tag) { Fail "$tag ya está publicada: sube la versión en package.json y Cargo.toml." }
