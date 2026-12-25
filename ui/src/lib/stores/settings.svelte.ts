@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmDelete: true,
   showHidden: false,
   checkUpdates: true,
+  autoUpdate: true,
   setupDone: false,
 };
 

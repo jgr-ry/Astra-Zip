@@ -1,7 +1,7 @@
 // Update flow: info, check, download/install progress, and the background notice.
 import { api, type UpdateInfo, type UpdateManifest, type UpdateProgress } from '../api';
 import { toasts } from './toasts.svelte';
-import { ui } from './ui.svelte';
+import { ui, type View } from './ui.svelte';
 import { t } from '../i18n/index.svelte';
 
 export type UpdateState =
@@ -31,6 +31,11 @@ export function notesToItems(notes: string | null | undefined, max = 6): string[
     .slice(0, max);
 }
 
+/** Whether restarting the app now would lose something of the user's. */
+export function holds(s: { view: View; modal: boolean; running: number }): boolean {
+  return s.modal || s.running > 0 || (s.view !== 'home' && s.view !== 'settings');
+}
+
 class UpdatesStore {
   info = $state<UpdateInfo | null>(null);
   state = $state<UpdateState>({ s: 'idle' });
@@ -50,15 +55,27 @@ class UpdatesStore {
       if (this.#noticed.has(ev.version)) return;
       this.#noticed.add(ev.version);
       if (this.state.s === 'idle' || this.state.s === 'upToDate' || (this.state.s === 'error' && this.state.during === 'check'))
-        this.state = { s: 'available', m: { version: ev.version, notes: ev.notes, date: null } };
+        this.state = { s: 'available', m: { version: ev.version, notes: ev.notes, date: ev.date } };
       toasts.show({
         tone: 'info',
         message: t('updates.notice', { version: ev.version }),
         detail: ev.text,
         timeout: 12000,
-        action: { label: t('updates.view'), run: () => ui.showSettings('updates') },
+        action: ev.auto
+          ? { label: t('updates.installNow'), run: () => (ui.showSettings('updates'), void this.install()) }
+          : { label: t('updates.view'), run: () => ui.showSettings('updates') },
       });
     });
+    // The engine only installs by itself after minutes without anyone at the PC: every few seconds is plenty.
+    let held: boolean | null = null;
+    const tell = () => {
+      const now = holds({ view: ui.view, modal: ui.modal, running: api.running() });
+      if (now === held) return;
+      held = now;
+      api.updateHold(now).catch(() => (held = null));
+    };
+    tell();
+    setInterval(tell, 10_000);
   }
 
   async check() {

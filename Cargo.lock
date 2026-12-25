@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "az"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "azcore",
  "clap",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "azapp"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "azcore",
  "base64 0.22.1",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "azcore"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "aes",
  "blake3",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "azsfx"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "azcore",
  "windows-sys 0.61.2",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "azshell"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "azcore",
  "png 0.17.16",

@@ -19,9 +19,15 @@
   },
   "updates": {
     "noticeTitle": "A new version is out",
-    "noticeText": "Astra Zip {version} is ready to install."
+    "noticeText": "Astra Zip {version} is ready to install.",
+    "noticeAuto": "Astra Zip {version} will install itself when you’re not using the PC."
   },
   "whatsNew": {
+    "v0_4_0": [
+      "Updates install themselves, just like in Astra: they download in the background and install when you’re not using the PC. Never with a task running or an archive open.",
+      "If you’d rather decide, turn off “Install by themselves” in Settings › Updates.",
+      "A version already downloaded is kept between sessions, so “Install now” is immediate."
+    ],
     "v0_3_2": [
       "If a damaged archive is missing something when you extract or convert it, you are now told, and the original is never deleted in that case.",
       "“Delete originals” keeps the files that changed while they were being compressed.",

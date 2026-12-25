@@ -7,6 +7,7 @@ mod folders;
 mod i18n;
 mod jobs;
 mod preview;
+mod quiet;
 mod release;
 mod settings;
 mod shell;
@@ -1062,6 +1063,7 @@ pub fn run() {
             updates::update_info,
             updates::update_check,
             updates::update_install,
+            updates::update_hold,
             updates::whats_new,
             updates::whats_new_seen,
         ])

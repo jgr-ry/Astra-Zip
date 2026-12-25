@@ -5,7 +5,8 @@
 //! No keys and nothing to set up: publishing a version is making a release
 //! with a `v<version>` tag and its installer attached. What is trusted is the
 //! repository: only https, only files of its own releases, never a draft or a
-//! pre-release. This file is the same in JG Reboots and Astra Zip.
+//! pre-release. This file is the same in JG Reboots, Astra Zip and Astra Video
+//! Editor.
 
 use std::{
     io::{Read, Write},
@@ -16,6 +17,9 @@ use std::{
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+/// How the installers kept on disk are named, after the version.
+const INSTALLER: &str = "-setup.exe";
 
 /// An installer larger than this is not ours.
 const MAX_SIZE: u64 = 500 * 1024 * 1024;
@@ -155,6 +159,52 @@ pub fn still_good(update: &Update, path: &Path) -> bool {
     std::io::copy(&mut file, &mut hash).is_ok_and(|size| matches(&update.asset, size, &hex(&hash.finalize())))
 }
 
+/// Where a version's installer is kept: our own name for it, never the one the
+/// release gives.
+fn installer(version: &Version, dir: &Path) -> PathBuf {
+    dir.join(format!("{version}{INSTALLER}"))
+}
+
+/// This update's installer when it is already in `dir`, whole: downloaded
+/// before, perhaps the last time the app was open.
+pub fn kept(update: &Update, dir: &Path) -> Option<PathBuf> {
+    let path = installer(&update.version, dir);
+    still_good(update, &path).then_some(path)
+}
+
+/// Empties `dir` of what is no longer any use: installers of `current` or
+/// older, and downloads cut short. One waiting to be installed stays.
+pub fn sweep(dir: &Path, current: &str) {
+    let (Ok(files), Ok(current)) = (std::fs::read_dir(dir), Version::parse(current)) else { return };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let version = name.to_str().and_then(|n| n.strip_suffix(INSTALLER)).and_then(|v| Version::parse(v).ok());
+        if version.is_none_or(|v| v <= current) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+/// The version the app already tried to install by itself. If it is still being
+/// offered, that install did not work, or the release carries an installer of
+/// another version (easy to do by hand): trying again would close and reopen
+/// the app for ever. From then on it only installs when the user says so.
+pub fn tried(note: &Path) -> Option<String> {
+    std::fs::read_to_string(note).ok()
+}
+
+/// Whether the attempt could be noted. Without the note it must not be made.
+pub fn note_tried(note: &Path, version: &Version) -> bool {
+    std::fs::write(note, version.to_string()).is_ok()
+}
+
+/// Whether this copy was put here by the installer (its uninstaller is beside
+/// it). A portable copy or a build of one's own never updates by itself: the
+/// installer would replace another copy, not this one.
+pub fn installed() -> bool {
+    cfg!(windows) && std::env::current_exe().is_ok_and(|exe| exe.with_file_name("uninstall.exe").is_file())
+}
+
 /// Downloads the installer into `dir` (made if needed) and checks it. Blocking.
 pub fn download(update: &Update, dir: &Path, user_agent: &str, progress: impl FnMut(u64, u64)) -> Result<PathBuf, &'static str> {
     std::fs::create_dir_all(dir).map_err(|_| "disk")?;
@@ -166,8 +216,7 @@ pub fn download(update: &Update, dir: &Path, user_agent: &str, progress: impl Fn
 }
 
 fn save(update: &Update, dir: &Path, mut from: impl Read, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, &'static str> {
-    // Our own name for it, never the one the release gives.
-    let path = dir.join(format!("{}-setup.exe", update.version));
+    let path = installer(&update.version, dir);
     let part = dir.join("download.part");
     let result = (|| {
         let mut out = std::fs::File::create(&part).map_err(|_| "disk")?;
@@ -257,6 +306,33 @@ mod tests {
         assert_eq!(save(&good, dir.path(), &b"data and more"[..], |_, _| {}), Err("corrupt"));
         assert_eq!(save(&update("md5:x"), dir.path(), &b"data"[..], |_, _| {}), Err("corrupt"));
         assert!(!dir.path().join("download.part").exists());
+    }
+
+    #[test]
+    fn an_installer_waits_between_launches_and_old_ones_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = newer(release("v2.0.0", "App_x64-setup.exe", REPO, &format!("sha256:{}", hex(&Sha256::digest(b"data")))), REPO, "1.0.0", "es").unwrap().unwrap();
+        assert!(kept(&update, dir.path()).is_none());
+        let path = save(&update, dir.path(), &b"data"[..], |_, _| {}).unwrap();
+        for old in ["1.0.0-setup.exe", "0.9.0-setup.exe", "download.part"] {
+            std::fs::write(dir.path().join(old), b"x").unwrap();
+        }
+        sweep(dir.path(), "1.0.0");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(kept(&update, dir.path()), Some(path.clone()));
+        // Once installed it goes too.
+        sweep(dir.path(), "2.0.0");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn an_attempt_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("tried");
+        assert_eq!(tried(&note), None);
+        assert!(note_tried(&note, &Version::new(2, 0, 0)));
+        assert_eq!(tried(&note).as_deref(), Some("2.0.0"));
+        assert!(!note_tried(&dir.path().join("missing/tried"), &Version::new(2, 0, 0)));
     }
 
     /// Against the real thing (ASTRA's public releases): `cargo test -- --ignored real_release`

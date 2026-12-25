@@ -5,9 +5,17 @@ vi.mock('./toasts.svelte', () => ({ toasts: {} }));
 vi.mock('./ui.svelte', () => ({ ui: {} }));
 vi.mock('../i18n/index.svelte', () => ({ t: (k: string) => k }));
 
-const { notesToItems, updateErrorCode } = await import('./updates.svelte');
+const { holds, notesToItems, updateErrorCode } = await import('./updates.svelte');
 
 describe('update helpers', () => {
+  it('holds the restart while something would be lost', () => {
+    const calm = { view: 'home' as const, modal: false, running: 0 };
+    expect(holds(calm)).toBe(false);
+    expect(holds({ ...calm, view: 'settings' })).toBe(false);
+    expect(holds({ ...calm, modal: true })).toBe(true);
+    expect(holds({ ...calm, running: 1 })).toBe(true);
+    expect(holds({ ...calm, view: 'archive' as never })).toBe(true);
+  });
   it('maps engine error strings and falls back to unknown', () => {
     expect(updateErrorCode('network')).toBe('network');
     expect(updateErrorCode('corrupt')).toBe('corrupt');

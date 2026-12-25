@@ -23,6 +23,8 @@ pub struct Settings {
     pub show_hidden: bool,
     /// Look for updates at start and every 6 hours.
     pub check_updates: bool,
+    /// Download them and install them by itself when nobody is using the PC.
+    pub auto_update: bool,
     /// The first-run setup was completed (or skipped).
     pub setup_done: bool,
     /// The Explorer integration the user chose, so installs and updates bring
@@ -47,6 +49,7 @@ impl Default for Settings {
             confirm_delete: true,
             show_hidden: true,
             check_updates: true,
+            auto_update: true,
             setup_done: false,
             shell_menu: None,
             shell_formats: None,

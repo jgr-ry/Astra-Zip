@@ -104,7 +104,7 @@ Real size, savings, encryption and method at a glance, with a <b>Microsoft Defen
 > [!NOTE]
 > The installer is not code-signed yet, so Windows SmartScreen may warn the first time: choose **More info → Run anyway**.
 
-**Updates:** it looks for new versions at start and every 6 hours, tells you, and installs them. It only accepts files from this repository’s releases and checks their size and SHA-256.
+**Updates:** they install themselves, like in Astra. It looks for new versions at start and every 6 hours, downloads them in the background and installs them when you’re not using the PC, never with a task running or an archive open. You can turn that off in *Settings › Updates* or press *Install now*. It only accepts files from this repository’s releases and checks their size and SHA-256.
 
 **Make it the default:** *Settings › Windows integration › Make default*. If Windows wants you to confirm, Astra Zip opens the right Settings page. On Windows 11 the Explorer menu is under *Show more options*.
 

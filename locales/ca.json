@@ -19,9 +19,15 @@
   },
   "updates": {
     "noticeTitle": "Hi ha una versió nova",
-    "noticeText": "Astra Zip {version} està a punt per instal·lar."
+    "noticeText": "Astra Zip {version} està a punt per instal·lar.",
+    "noticeAuto": "Astra Zip {version} s’instal·larà sola quan no facis servir el PC."
   },
   "whatsNew": {
+    "v0_4_0": [
+      "Les actualitzacions s’instal·len soles, igual que a Astra: es baixen en segon pla i s’instal·len quan no fas servir el PC. Mai amb una tasca en marxa ni un arxiu obert.",
+      "Si prefereixes decidir-ho tu, desactiva «Instal·la-les soles» a Configuració › Actualitzacions.",
+      "Una versió ja baixada es desa entre sessions, així que «Instal·la ara» és immediat."
+    ],
     "v0_3_2": [
       "Si a un arxiu danyat li falten coses en extreure'l o convertir-lo, ara t'ho diu, i mai no esborra l'original en aquest cas.",
       "Esborrar els originals conserva els fitxers que hagin canviat mentre es comprimien.",

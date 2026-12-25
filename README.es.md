@@ -104,7 +104,7 @@ Tamaño real, ahorro, cifrado y método de un vistazo, con el análisis de <b>Mi
 > [!NOTE]
 > El instalador aún no está firmado, así que Windows SmartScreen puede avisar la primera vez: elige **Más información → Ejecutar de todas formas**.
 
-**Actualizaciones:** busca versiones nuevas al arrancar y cada 6 horas, te avisa y las instala. Solo acepta archivos de las versiones de este repositorio y comprueba su tamaño y SHA-256.
+**Actualizaciones:** se instalan solas, como en Astra. Busca versiones nuevas al arrancar y cada 6 horas, las descarga de fondo y las instala cuando no estás usando el PC, nunca con una tarea en marcha ni un archivo abierto. Puedes desactivarlo en *Ajustes › Actualizaciones* o pulsar *Instalar ahora*. Solo acepta archivos de las versiones de este repositorio y comprueba su tamaño y SHA-256.
 
 **Predeterminada:** *Ajustes › Integración con Windows › Hacer predeterminada*. Si Windows pide confirmarlo, Astra Zip abre la página correcta de Configuración. En Windows 11, el menú del Explorador está en *Mostrar más opciones*.
 

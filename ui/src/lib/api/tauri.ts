@@ -17,11 +17,17 @@ export function commandName(cmd: string): string {
   return cmd.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
 }
 
+/** Commands still running (an archive being read, a check…): the app must not restart under them. */
+let running = 0;
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  running++;
   try {
     return await invoke<T>(commandName(cmd), args);
   } catch (e) {
     throw toAzError(e);
+  } finally {
+    running--;
   }
 }
 
@@ -97,6 +103,8 @@ export function createTauriBackend(): Backend {
     updateInfo: () => invoke('update_info'),
     updateCheck: () => invoke('update_check'),
     updateInstall: () => invoke('update_install'),
+    updateHold: (hold) => invoke('update_hold', { hold }),
+    running: () => running,
     whatsNew: () => call('whatsNew'),
     whatsNewSeen: () => call('whatsNewSeen'),
 

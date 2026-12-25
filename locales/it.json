@@ -19,9 +19,15 @@
   },
   "updates": {
     "noticeTitle": "C'è una nuova versione",
-    "noticeText": "Astra Zip {version} è pronta da installare."
+    "noticeText": "Astra Zip {version} è pronta da installare.",
+    "noticeAuto": "Astra Zip {version} si installerà da sola quando non usi il PC."
   },
   "whatsNew": {
+    "v0_4_0": [
+      "Gli aggiornamenti si installano da soli, proprio come in Astra: vengono scaricati in background e installati quando non usi il PC. Mai con un’attività in corso o un archivio aperto.",
+      "Se preferisci decidere tu, disattiva «Installa da soli» in Impostazioni › Aggiornamenti.",
+      "Una versione già scaricata resta tra una sessione e l’altra, quindi «Installa ora» è immediato."
+    ],
     "v0_3_2": [
       "Se a un archivio danneggiato manca qualcosa durante l’estrazione o la conversione, ora viene segnalato e l’originale non viene mai eliminato.",
       "L’eliminazione degli originali conserva i file cambiati durante la compressione.",

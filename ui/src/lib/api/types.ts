@@ -236,6 +236,8 @@ export interface Settings {
   showHidden: boolean;
   /** background update checks (start + every 6 h) */
   checkUpdates: boolean;
+  /** install them by itself when nobody is using the PC */
+  autoUpdate: boolean;
   /** first-run setup finished */
   setupDone: boolean;
 }
@@ -252,6 +254,8 @@ export interface UpdateInfo {
   current: string;
   /** false off Windows (package manager updates it) */
   supported: boolean;
+  /** this copy can install its updates by itself */
+  automatic: boolean;
 }
 
 export interface UpdateManifest {
@@ -268,6 +272,9 @@ export type UpdateProgress = { kind: 'downloading'; done: number; total: number 
 export interface UpdateAvailableEvent {
   version: string;
   notes: string | null;
+  date: string | null;
+  /** it is being downloaded and will install itself */
+  auto: boolean;
   title: string;
   text: string;
 }
@@ -553,6 +560,10 @@ export interface Backend {
   updateCheck(): Promise<UpdateManifest | null>;
   /** downloads, verifies, installs and restarts (never resolves on success); rejects with an UpdateInstallError string */
   updateInstall(): Promise<void>;
+  /** whether restarting the app now would lose something */
+  updateHold(hold: boolean): Promise<void>;
+  /** how many commands are still running */
+  running(): number;
   whatsNew(): Promise<WhatsNew | null>;
   whatsNewSeen(): Promise<void>;
 

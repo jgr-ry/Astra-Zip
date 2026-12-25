@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: Settings = {
   confirmDelete: true,
   showHidden: false,
   checkUpdates: true,
+  autoUpdate: true,
   setupDone: true,
 };
 
@@ -283,7 +284,7 @@ export function createMockBackend(): Backend {
     setTimeout(() => {
       const lang = settings.language === 'system' ? 'es' : settings.language;
       const n = UPDATE_NOTICE[lang] ?? UPDATE_NOTICE.es;
-      emit('app://update-available', { version: '0.3.1', notes: null, title: n.title, text: n.text.replace('{version}', '0.2.0') });
+      emit('app://update-available', { version: '0.3.1', notes: null, date: null, auto: true, title: n.title, text: n.text.replace('{version}', '0.2.0') });
     }, 700);
   }
 
@@ -745,6 +746,7 @@ export function createMockBackend(): Backend {
       return {
         current: '0.2.1',
         supported: updateMode !== 'unsupported',
+        automatic: updateMode !== 'unsupported',
       };
     },
     async updateCheck() {
@@ -777,6 +779,8 @@ export function createMockBackend(): Backend {
       // a real install restarts the app and never returns
       return new Promise<void>(() => {});
     },
+    async updateHold() {},
+    running: () => 0,
     async whatsNew() {
       if (whatsNewShown) return null;
       const lang = settings.language === 'system' ? (await this.languages()).system : settings.language;

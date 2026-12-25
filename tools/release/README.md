@@ -1,6 +1,6 @@
 # Publicar versiones y actualizaciones
 
-Astra Zip se actualiza desde **Ajustes › Actualizaciones**. Al arrancar y cada 6 horas mira la última Release de `github.com/jgr-ry/Astra-Zip` y, si es más nueva, ofrece instalarla. Solo acepta un instalador de ese repositorio cuyo tamaño y SHA-256 sean los que da GitHub.
+Astra Zip se actualiza desde **Ajustes › Actualizaciones**. Al arrancar y cada 6 horas mira la última Release de `github.com/jgr-ry/Astra-Zip` y, si es más nueva, la descarga de fondo y la instala cuando nadie está usando el PC (o al pulsar «Instalar ahora»). Solo acepta un instalador de ese repositorio cuyo tamaño y SHA-256 sean los que da GitHub.
 
 No hay claves ni nada que guardar en el PC. El repositorio tiene que ser **público** para que las copias instaladas vean sus versiones.
 

@@ -19,9 +19,15 @@
   },
   "updates": {
     "noticeTitle": "Há uma versão nova",
-    "noticeText": "O Astra Zip {version} está pronto para instalar."
+    "noticeText": "O Astra Zip {version} está pronto para instalar.",
+    "noticeAuto": "O Astra Zip {version} será instalado sozinho quando não estiver a usar o PC."
   },
   "whatsNew": {
+    "v0_4_0": [
+      "As atualizações instalam-se sozinhas, tal como no Astra: são transferidas em segundo plano e instaladas quando não está a usar o PC. Nunca com uma tarefa em curso nem um arquivo aberto.",
+      "Se preferir decidir, desative «Instalar sozinhas» em Definições › Atualizações.",
+      "Uma versão já transferida é guardada entre sessões, por isso «Instalar agora» é imediato."
+    ],
     "v0_3_2": [
       "Se faltar alguma coisa num arquivo danificado ao extrair ou converter, agora é avisado, e o original nunca é apagado nesse caso.",
       "Apagar os originais mantém os ficheiros que mudaram durante a compressão.",

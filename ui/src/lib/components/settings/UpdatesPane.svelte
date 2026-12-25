@@ -114,6 +114,17 @@
         <span class="label">{t('updates.auto')}<small>{t('updates.autoHint')}</small></span>
         <Toggle checked={settings.value.checkUpdates} label={t('updates.auto')} onchange={(v) => settings.update({ checkUpdates: v })} />
       </div>
+      {#if info?.automatic}
+        <div class="row">
+          <span class="label">{t('updates.byItself')}<small>{t('updates.byItselfHint')}</small></span>
+          <Toggle
+            checked={settings.value.checkUpdates && settings.value.autoUpdate}
+            disabled={!settings.value.checkUpdates}
+            label={t('updates.byItself')}
+            onchange={(v) => settings.update({ autoUpdate: v })}
+          />
+        </div>
+      {/if}
     </div>
   {/if}
 
