@@ -83,6 +83,7 @@
         label: t('common.showInFolder'),
         run: () => void api.revealPath(report.output),
       });
+      if (report.warnings?.length) toasts.error(t('pending.warnings', { count: report.warnings.length }), report.warnings.slice(0, 3).join('\n'));
     } catch (e) {
       reportError(e, t('toast.failed'));
     } finally {
