@@ -94,11 +94,11 @@ export function createMockBackend(): Backend {
   })();
   let startupConsumed = false;
 
-  // demo knobs for the update flow: #demo=updates-* / &update=uptodate|error|notconfigured|unsupported
+  // demo knobs for the update flow: #demo=updates-* / &update=uptodate|error|norelease|unsupported
   const demoName = hashDemo.get('demo') ?? '';
   const updateMode =
     hashDemo.get('update') ??
-    (demoName === 'updates-uptodate' ? 'uptodate' : demoName === 'updates-error' ? 'error' : demoName === 'updates-notconfigured' ? 'notconfigured' : 'available');
+    (demoName === 'updates-uptodate' ? 'uptodate' : demoName === 'updates-error' ? 'error' : demoName === 'updates-norelease' ? 'norelease' : 'available');
   let installing = false;
   // #demo=pending: jobs a power cut left behind
   let pendingList: PendingJob[] =
@@ -744,14 +744,12 @@ export function createMockBackend(): Backend {
     async updateInfo() {
       return {
         current: '0.2.1',
-        configured: updateMode !== 'notconfigured',
-        host: 'raw.githubusercontent.com',
         supported: updateMode !== 'unsupported',
       };
     },
     async updateCheck() {
       await delay(900);
-      if (updateMode === 'notconfigured') throw 'notConfigured';
+      if (updateMode === 'norelease') throw 'noRelease';
       if (updateMode === 'unsupported') throw 'unsupported';
       if (updateMode === 'error') throw 'network';
       if (updateMode === 'uptodate') return null;

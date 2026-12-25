@@ -389,7 +389,7 @@
             <h2>Astra Zip</h2>
             <p class="ver">{t('settings.version', { version: settings.sys.version })}</p>
             <p class="by">{t('settings.by')}</p>
-            {#if updates.info?.configured && updates.info?.supported}
+            {#if updates.info?.supported}
               <button
                 type="button"
                 class="btn about-check"

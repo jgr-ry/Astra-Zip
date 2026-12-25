@@ -10,7 +10,7 @@ const { notesToItems, updateErrorCode } = await import('./updates.svelte');
 describe('update helpers', () => {
   it('maps engine error strings and falls back to unknown', () => {
     expect(updateErrorCode('network')).toBe('network');
-    expect(updateErrorCode('signature')).toBe('signature');
+    expect(updateErrorCode('corrupt')).toBe('corrupt');
     expect(updateErrorCode({ kind: 'busy', message: '' })).toBe('busy');
     expect(updateErrorCode('weird')).toBe('unknown');
     expect(updateErrorCode(new Error('x'))).toBe('unknown');

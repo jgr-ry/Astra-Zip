@@ -22,6 +22,10 @@
     "noticeText": "Astra Zip {version} està a punt per instal·lar."
   },
   "whatsNew": {
+    "v0_3_1": [
+      "Arreglada una fallada d’«Estalviar espai» amb fitxers 7z a Windows: aturar-se a mitges i els fitxers que triaves no extreure donaven «Accés denegat» i el 7z quedava a mitges. Ara queda un 7z normal amb el que falta.",
+      "Astra Zip torna a actualitzar-se: busca les versions noves a la seva pàgina de GitHub i comprova cada baixada abans d’instal·lar-la."
+    ],
     "v0_3_0": [
       "Extreu sense necessitar el doble d’espai: amb «Estalviar espai», l’arxiu comprimit es buida mentre s’extreu (ZIP, 7z i RAR per parts) i s’esborra en acabar.",
       "«Estalviar espai» és opcional i ve desactivat: extreure normal mai toca ni esborra el teu arxiu comprimit. Si t’atures a mig camí, el que queda continua sent un arxiu vàlid. Ara també amb TAR.",

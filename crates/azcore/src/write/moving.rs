@@ -26,8 +26,8 @@ use super::{collect, CreateOptions, CreateReport, Level};
 use crate::{
     error::{Error, Result},
     journal::{hex, unhex, Journal, Pending},
-    volumes::SplitFile,
     progress::Progress,
+    volumes::SplitFile,
     zipw::{
         build::{write_items, Origin, ZipMethod, ZipOptions},
         Header, Written, ZipOut,
@@ -353,7 +353,15 @@ pub(crate) fn create_moving(opts: &CreateOptions, output: &Path, collected: supe
     let tmp = super::temp_base(&dir);
     let dirs: Vec<PathBuf> = collected.items.iter().filter_map(|i| i.dir_path.clone()).collect();
     let (files, bytes) = (collected.files, collected.bytes);
-    let record = CreateJob { options: CreateOptions { password: None, ..opts.clone() }, had_password: opts.password.as_deref().is_some_and(|p| !p.is_empty()), output: output.to_path_buf(), tmp: tmp.clone(), bytes, files, prefix: 0 };
+    let record = CreateJob {
+        options: CreateOptions { password: None, ..opts.clone() },
+        had_password: opts.password.as_deref().is_some_and(|p| !p.is_empty()),
+        output: output.to_path_buf(),
+        tmp: tmp.clone(),
+        bytes,
+        files,
+        prefix: 0,
+    };
     let journal = match Journal::create(&crate::resume::JobRecord::Create(Box::new(record.clone()))) {
         Ok(Some(j)) => j,
         Ok(None) => return Err(Error::Unsupported("moving files into an archive (noJournal)".into())),
@@ -384,7 +392,8 @@ fn run(
     already: usize,
     progress: &Progress,
 ) -> Result<CreateReport> {
-    let mut mover = Mover { journal: &journal, tmp: job.tmp.clone(), committed: already, pending: Vec::new(), pending_bytes: 0, last: Instant::now(), moved: 0, warnings: Vec::new() };
+    let mut mover =
+        Mover { journal: &journal, tmp: job.tmp.clone(), committed: already, pending: Vec::new(), pending_bytes: 0, last: Instant::now(), moved: 0, warnings: Vec::new() };
     let res = {
         let mut after = |o: &mut ZipOut<BufWriter<SplitFile>>, origin: Option<&Origin>| mover.after(o, origin);
         write_items(&mut out, items, zo, progress, Some(&mut after))
@@ -462,7 +471,16 @@ pub(crate) fn resume(journal: Journal, job: CreateJob, steps: &[serde_json::Valu
         let volumes = done?;
         journal.finish();
         let len = volumes.iter().map(|v| fs::metadata(v).map(|m| m.len()).unwrap_or(0)).sum();
-        return Ok(CreateReport { output: volumes[0].clone(), volumes, files: job.files, input_bytes: job.bytes, output_bytes: len, elapsed_ms: 0, moved_files: 0, warnings: Vec::new() });
+        return Ok(CreateReport {
+            output: volumes[0].clone(),
+            volumes,
+            files: job.files,
+            input_bytes: job.bytes,
+            output_bytes: len,
+            elapsed_ms: 0,
+            moved_files: 0,
+            warnings: Vec::new(),
+        });
     }
     if job.had_password && password.is_none_or(str::is_empty) {
         return Err(Error::PasswordRequired);
@@ -472,7 +490,11 @@ pub(crate) fn resume(journal: Journal, job: CreateJob, steps: &[serde_json::Valu
     let opts = &job.options;
     let sources: Vec<PathBuf> = opts.sources.iter().filter(|s| fs::symlink_metadata(s).is_ok()).cloned().collect();
     let skip = [job.output.clone(), job.tmp.clone()];
-    let collected = if sources.is_empty() { super::Collected { items: Vec::new(), files: 0, bytes: 0 } } else { collect(&sources, &opts.exclude, opts.root_folder.as_deref(), &skip, progress)? };
+    let collected = if sources.is_empty() {
+        super::Collected { items: Vec::new(), files: 0, bytes: 0 }
+    } else {
+        collect(&sources, &opts.exclude, opts.root_folder.as_deref(), &skip, progress)?
+    };
     let by_name: HashMap<String, &Rec> = recs.iter().map(|r| (r.name(), r)).collect();
     let mut warnings = Vec::new();
     let mut items = Vec::new();

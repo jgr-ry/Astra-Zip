@@ -28,9 +28,8 @@ use std::{
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-pub use plan::{plan, AskFn, Conflict, ConflictAnswer, ConflictChoice, Plan, Target};
 pub use consume::ConsumeMode;
-
+pub use plan::{plan, AskFn, Conflict, ConflictAnswer, ConflictChoice, Plan, Target};
 
 use crate::{
     entry::{ArchiveInfo, Entry},
@@ -78,7 +77,17 @@ pub struct ExtractOptions {
 
 impl Default for ExtractOptions {
     fn default() -> Self {
-        Self { dest: PathBuf::new(), selection: Vec::new(), base: None, flatten: false, overwrite: Overwrite::Ask, keep_broken: false, threads: 0, save_space: false, verify_first: false }
+        Self {
+            dest: PathBuf::new(),
+            selection: Vec::new(),
+            base: None,
+            flatten: false,
+            overwrite: Overwrite::Ask,
+            keep_broken: false,
+            threads: 0,
+            save_space: false,
+            verify_first: false,
+        }
     }
 }
 

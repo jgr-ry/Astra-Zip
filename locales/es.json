@@ -22,6 +22,10 @@
     "noticeText": "Astra Zip {version} está lista para instalar."
   },
   "whatsNew": {
+    "v0_3_1": [
+      "Arreglado un fallo de «Ahorrar espacio» con archivos 7z en Windows: «Parar aquí» y los archivos que elegías no extraer daban «Acceso denegado» y el 7z quedaba a medias. Ahora queda un 7z normal con lo que falta.",
+      "Astra Zip vuelve a actualizarse: busca las versiones nuevas en su página de GitHub y comprueba cada descarga antes de instalarla."
+    ],
     "v0_3_0": [
       "Extrae sin necesitar el doble de espacio: con «Ahorrar espacio», el archivo comprimido se va vaciando mientras se extrae (ZIP, 7z y RAR por partes) y se borra al terminar.",
       "«Ahorrar espacio» es opcional y viene apagado: extraer normal nunca toca ni borra tu archivo comprimido. Si paras a mitad, lo que queda sigue siendo un archivo válido. Ahora también con TAR.",

@@ -22,6 +22,10 @@
     "noticeText": "Astra Zip {version} is ready to install."
   },
   "whatsNew": {
+    "v0_3_1": [
+      "Fixed “Save space” with 7z archives on Windows: “Stop here” and files you chose not to extract failed with “Access denied” and left the 7z half done. You now get a normal 7z with what is left.",
+      "Astra Zip updates again: it looks for new versions on its GitHub page and checks every download before installing it."
+    ],
     "v0_3_0": [
       "Extract without needing twice the space: with “Save space”, the archive empties as it is extracted (ZIP, 7z and multi-part RAR) and is deleted at the end.",
       "“Save space” is optional and off by default: a normal extraction never touches or deletes your archive. If you stop halfway, what is left is still a valid archive. TAR works too now.",

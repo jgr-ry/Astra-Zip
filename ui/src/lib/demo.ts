@@ -57,7 +57,7 @@ export const DEMO_STATES = [
   'updates-downloading',
   'updates-uptodate',
   'updates-error',
-  'updates-notconfigured',
+  'updates-norelease',
   'whatsnew',
   'update-banner',
   'settings-language',
@@ -329,10 +329,10 @@ export async function runDemo(hash: string) {
     case 'updates-available':
     case 'updates-uptodate':
     case 'updates-error':
-    case 'updates-notconfigured':
+    case 'updates-norelease':
     case 'settings-updates':
       ui.showSettings('updates');
-      if (demo !== 'settings-updates' && demo !== 'updates-notconfigured') await updates.check();
+      if (demo !== 'settings-updates') await updates.check();
       return;
     case 'updates-downloading':
       ui.showSettings('updates');

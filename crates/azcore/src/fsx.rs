@@ -261,8 +261,8 @@ mod imp {
     use windows_sys::Win32::{
         Foundation::HANDLE,
         Storage::FileSystem::{
-            GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, GetVolumeInformationW, GetVolumePathNameW, MoveFileExW, INVALID_FILE_SIZE, MOVEFILE_REPLACE_EXISTING,
-            MOVEFILE_WRITE_THROUGH,
+            GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetFileInformationByHandle, GetVolumeInformationW, GetVolumePathNameW, MoveFileExW, BY_HANDLE_FILE_INFORMATION,
+            INVALID_FILE_SIZE, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         },
         System::{
             Ioctl::{FILE_ZERO_DATA_INFORMATION, FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA},
@@ -307,16 +307,7 @@ mod imp {
         let Some(root) = volume_root(p) else { return FsKind::Other };
         let mut name = [0u16; 64];
         let ok = unsafe {
-            GetVolumeInformationW(
-                root.as_ptr(),
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                name.as_mut_ptr(),
-                name.len() as u32,
-            )
+            GetVolumeInformationW(root.as_ptr(), std::ptr::null_mut(), 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), name.as_mut_ptr(), name.len() as u32)
         };
         if ok == 0 {
             return FsKind::Other;

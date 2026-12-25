@@ -13,7 +13,7 @@ export type UpdateState =
   | { s: 'installing'; m: UpdateManifest }
   | { s: 'error'; code: string; during: 'check' | 'install'; m?: UpdateManifest };
 
-const KNOWN_ERRORS = ['network', 'server', 'noBuild', 'notConfigured', 'unsupported', 'busy', 'signature', 'install', 'noUpdate', 'jobsRunning'];
+const KNOWN_ERRORS = ['network', 'server', 'noBuild', 'noRelease', 'unsupported', 'busy', 'corrupt', 'disk', 'install', 'noUpdate', 'jobsRunning'];
 
 /** Update commands reject with plain string codes; anything else becomes "unknown". */
 export function updateErrorCode(e: unknown): string {

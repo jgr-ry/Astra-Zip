@@ -26,9 +26,10 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 # Dragging files out of an archive into Explorer.
 tauri-plugin-drag = "2"
-# Updates: signed packages from the public updates repository, through the
-# system's TLS (schannel on Windows).
-tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
+# Updates: the latest release on GitHub (release.rs).
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+semver = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["sync", "time"] }
 sys-locale = "0.3"
 parking_lot = "0.12"
@@ -62,3 +63,6 @@ windows-core = "0.62"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

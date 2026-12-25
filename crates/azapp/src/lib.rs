@@ -7,6 +7,7 @@ mod folders;
 mod i18n;
 mod jobs;
 mod preview;
+mod release;
 mod settings;
 mod shell;
 mod startup;
@@ -958,7 +959,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_drag::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             archives: Mutex::new(HashMap::new()),
             next_archive: AtomicU32::new(0),

@@ -1,11 +1,7 @@
 //! Continuing (or settling) jobs that stopped before their end: the computer
 //! went off, the app crashed, the disk filled up, the user paused.
 
-use std::{
-    collections::HashSet,
-    path::Path,
-    sync::Arc,
-};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,9 +34,13 @@ pub enum Outcome {
     Extract(ExtractReport),
     Create(crate::write::CreateReport),
     /// An interrupted edit was undone: the archive is as it was before.
-    Restored { archive: std::path::PathBuf },
+    Restored {
+        archive: std::path::PathBuf,
+    },
     /// A split or join finished.
-    Pieces { paths: Vec<std::path::PathBuf> },
+    Pieces {
+        paths: Vec<std::path::PathBuf>,
+    },
 }
 
 pub use crate::journal::pending;

@@ -165,14 +165,8 @@ pub(crate) fn run(reader: &mut dyn Reader, archive: &Path, plan: &Plan, opts: &E
     let password = reader.password();
     let password = password.as_deref();
     let consuming = setup.releaser.is_some();
-    let report = Mutex::new(ExtractReport {
-        dest: opts.dest.clone(),
-        skipped: plan.skipped,
-        files: setup.done_files,
-        bytes: setup.done_bytes,
-        save_space: consuming,
-        ..Default::default()
-    });
+    let report =
+        Mutex::new(ExtractReport { dest: opts.dest.clone(), skipped: plan.skipped, files: setup.done_files, bytes: setup.done_bytes, save_space: consuming, ..Default::default() });
     progress.set_totals(plan.bytes + setup.done_bytes, plan.files + setup.done_files);
     progress.add_bytes(setup.done_bytes);
     for t in plan.targets.iter().flatten().filter(|t| t.is_dir) {
@@ -451,7 +445,8 @@ fn repack_7z(journal: &Journal, layout: &Layout, kept: &[usize], password: Optio
                 return Err(e);
             }
         }
-        fs::File::open(&tmp).and_then(|f| f.sync_all()).map_err(|e| Error::at(&tmp, e))?;
+        // Open for writing: Windows refuses to flush a file open only for reading.
+        fs::OpenOptions::new().write(true).open(&tmp).and_then(|f| f.sync_all()).map_err(|e| Error::at(&tmp, e))?;
         journal.append(&[SettleStep { s: None, r: Some(true) }]).map_err(Error::from_io)?;
     }
     if tmp.exists() {
@@ -468,4 +463,3 @@ fn finish(journal: Option<Arc<Journal>>) {
         j.finish();
     }
 }
-

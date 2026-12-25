@@ -22,6 +22,10 @@
     "noticeText": "O Astra Zip {version} está pronto para instalar."
   },
   "whatsNew": {
+    "v0_3_1": [
+      "Corrigida a poupança de espaço com ficheiros 7z no Windows: parar a meio ou não extrair alguns ficheiros falhava com «Acesso negado» e deixava o 7z incompleto. Agora fica um 7z normal com o que falta.",
+      "O Astra Zip volta a atualizar-se: procura as versões novas na sua página do GitHub e verifica cada transferência antes de a instalar."
+    ],
     "v0_3_0": [
       "Extraia sem precisar do dobro do espaço: com «Poupar espaço», o arquivo esvazia-se durante a extração (ZIP, 7z e RAR em partes) e é eliminado no fim.",
       "«Poupar espaço» é opcional e vem desligado: extrair normalmente nunca toca nem apaga o seu arquivo. Se parar a meio, o que resta continua a ser um arquivo válido. Agora também com TAR.",

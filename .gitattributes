@@ -4,3 +4,5 @@
 *.nsh text eol=crlf
 *.bmp binary
 *.ico binary
+# Test samples are compared byte by byte.
+crates/azcore/tests/fixtures/** -text

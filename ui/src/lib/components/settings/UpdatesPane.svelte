@@ -28,7 +28,7 @@
         <strong>Astra Zip {version}</strong>
         <small>{t('updates.current')}</small>
       </span>
-      {#if info?.configured !== false && info?.supported !== false}
+      {#if info?.supported !== false}
         <button type="button" class="btn" disabled={updates.busy} onclick={() => updates.check()}>
           {#if st.s === 'checking'}<span class="spin" aria-hidden="true"></span>{/if}
           {t('updates.checkNow')}
@@ -37,15 +37,7 @@
     </div>
   </div>
 
-  {#if info && !info.configured}
-    <div class="notice neutral">
-      <Icon name="info" size={20} />
-      <div>
-        <strong>{t('updates.notConfigured')}</strong>
-        <p>{t('updates.notConfiguredText')}</p>
-      </div>
-    </div>
-  {:else if info && !info.supported}
+  {#if info && !info.supported}
     <div class="notice neutral">
       <Icon name="boxArrow" size={20} />
       <div>
@@ -83,7 +75,7 @@
         {/if}
         {#if st.s === 'available'}
           <div class="rel-actions">
-            <span class="signed"><Icon name="test" size={13} />{t('updates.signed')}</span>
+            <span class="checked"><Icon name="test" size={13} />{t('updates.checked')}</span>
             <button type="button" class="btn lg primary" onclick={() => updates.install()}>
               <Icon name="arrowDownCircle" size={15} />{t('updates.install')}
             </button>
@@ -125,9 +117,6 @@
     </div>
   {/if}
 
-  {#if info?.host}
-    <p class="host">{t('updates.host', { host: info.host })}</p>
-  {/if}
 </div>
 
 <style>
@@ -273,7 +262,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .signed {
+  .checked {
     flex: 1;
     display: inline-flex;
     align-items: center;
@@ -329,10 +318,5 @@
   .muted {
     color: var(--text-2);
     font-size: var(--fs-sm);
-  }
-  .host {
-    color: var(--text-3);
-    font-size: var(--fs-xs);
-    text-align: center;
   }
 </style>

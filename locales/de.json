@@ -22,6 +22,10 @@
     "noticeText": "Astra Zip {version} kann installiert werden."
   },
   "whatsNew": {
+    "v0_3_1": [
+      "Fehler beim Platzsparen mit 7z-Archiven unter Windows behoben: Vorzeitiges Anhalten und nicht entpackte Dateien scheiterten mit „Zugriff verweigert“ und ließen ein halbes 7z zurück. Jetzt bleibt ein normales 7z mit dem Rest.",
+      "Astra Zip aktualisiert sich wieder: Es sucht neue Versionen auf seiner GitHub-Seite und prüft jeden Download vor der Installation."
+    ],
     "v0_3_0": [
       "Entpacken ohne doppelten Speicherplatz: Mit „Speicherplatz sparen“ leert sich das Archiv beim Entpacken (ZIP, 7z und mehrteilige RAR) und wird am Ende gelöscht.",
       "„Speicherplatz sparen“ ist optional und standardmäßig aus: Normales Entpacken verändert oder löscht dein Archiv nie. Wenn du mittendrin aufhörst, bleibt der Rest ein gültiges Archiv. Jetzt auch mit TAR.",

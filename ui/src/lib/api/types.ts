@@ -250,9 +250,6 @@ export interface Languages {
 
 export interface UpdateInfo {
   current: string;
-  /** false until the signing key exists in this build */
-  configured: boolean;
-  host: string | null;
   /** false off Windows (package manager updates it) */
   supported: boolean;
 }
@@ -263,8 +260,8 @@ export interface UpdateManifest {
   date: string | null;
 }
 
-export type UpdateCheckError = 'network' | 'server' | 'noBuild' | 'notConfigured' | 'unsupported' | 'busy';
-export type UpdateInstallError = 'signature' | 'network' | 'install' | 'noUpdate' | 'busy';
+export type UpdateCheckError = 'network' | 'server' | 'noBuild' | 'noRelease' | 'unsupported' | 'busy';
+export type UpdateInstallError = 'corrupt' | 'disk' | 'network' | 'server' | 'install' | 'noUpdate' | 'busy' | 'jobsRunning';
 
 export type UpdateProgress = { kind: 'downloading'; done: number; total: number | null } | { kind: 'installing' };
 

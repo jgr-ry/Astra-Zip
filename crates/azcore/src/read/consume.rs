@@ -445,7 +445,6 @@ impl Releaser {
         self.of_entry.keys().copied().collect()
     }
 
-
     fn handle(&mut self, v: usize) -> io::Result<&File> {
         if self.handles[v].is_none() {
             let f = OpenOptions::new().write(true).open(&self.layout.volumes[v].0)?;
@@ -632,10 +631,7 @@ mod tests {
         let layout = Layout {
             mode: ConsumeMode::Truncate,
             volumes: vec![(PathBuf::from("x"), 100)],
-            units: vec![
-                Unit { ranges: vec![(0, 50)], members: vec![0], volume: None, size: 100 },
-                Unit { ranges: vec![(50, 100)], members: vec![1], volume: None, size: 100 },
-            ],
+            units: vec![Unit { ranges: vec![(0, 50)], members: vec![0], volume: None, size: 100 }, Unit { ranges: vec![(50, 100)], members: vec![1], volume: None, size: 100 }],
             keep: vec![],
             tail: vec![],
         };

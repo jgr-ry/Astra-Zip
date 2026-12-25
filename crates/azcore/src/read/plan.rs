@@ -130,8 +130,17 @@ pub fn plan(entries: &[Entry], opts: &ExtractOptions, ask: Option<&AskFn<'_>>) -
             }
         };
 
-        let mut target =
-            Target { index: e.index, path, archive_path: e.path.clone(), is_dir: e.is_dir, is_symlink: e.is_symlink, size: e.size, modified: e.modified, mode: e.mode, replace: false };
+        let mut target = Target {
+            index: e.index,
+            path,
+            archive_path: e.path.clone(),
+            is_dir: e.is_dir,
+            is_symlink: e.is_symlink,
+            size: e.size,
+            modified: e.modified,
+            mode: e.mode,
+            replace: false,
+        };
 
         if !e.is_dir {
             // Two entries landing on the same name (duplicates in the archive,

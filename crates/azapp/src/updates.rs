@@ -1,14 +1,6 @@
-//! Updates, as in Astra: Astra Zip asks JoseGR's public updates repository
-//! whether there is a newer version, downloads it, checks its signature and
-//! installs it. Nothing unsigned is ever installed.
-//!
-//! Tauri's updater plugin does the work: the manifest (`latest.json`) names
-//! the installer and its minisign signature, and a package whose signature
-//! doesn't match the public key in `updater.json` is refused. The NSIS
-//! installer then takes over (Astra Zip exits, the installer reopens it).
-//!
-//! Until `updater.json` has a key (tools/release/new-update-key.cmd), this
-//! build has no update server and Settings says so: nothing is asked.
+//! Updates: Astra Zip asks GitHub which is the latest release of its own
+//! repository, downloads that release's installer, checks it (`release.rs`) and
+//! hands over to it (Astra Zip exits, the installer reopens it).
 
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -19,48 +11,35 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::AppState;
+use crate::{
+    release::{self, Update},
+    AppState,
+};
 
-#[derive(Deserialize)]
-struct Server {
-    pubkey: String,
-    endpoint: String,
-}
-
-fn server() -> Option<Server> {
-    let s: Server = serde_json::from_str(include_str!("../updater.json").trim_start_matches('\u{feff}')).ok()?;
-    (!s.pubkey.trim().is_empty() && s.endpoint.starts_with("https://")).then_some(s)
-}
-
-fn url_host(url: &str) -> Option<&str> {
-    url.strip_prefix("https://")?.split('/').next().filter(|h| !h.is_empty())
-}
+const REPO: &str = "jgr-ry/Astra-Zip";
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const USER_AGENT: &str = concat!("Astra-Zip/", env!("CARGO_PKG_VERSION"));
 
 /// Windows (the installer replaces the app). Elsewhere, the package manager.
 fn self_updating() -> bool {
     cfg!(windows)
 }
 
+fn folder() -> std::path::PathBuf {
+    std::env::temp_dir().join("astra-zip-update")
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatesInfo {
     pub current: &'static str,
-    pub configured: bool,
-    pub host: Option<String>,
     pub supported: bool,
 }
 
 #[tauri::command]
 pub fn update_info() -> UpdatesInfo {
-    let s = server();
-    UpdatesInfo {
-        current: env!("CARGO_PKG_VERSION"),
-        configured: s.is_some(),
-        host: s.as_ref().and_then(|s| url_host(&s.endpoint)).map(str::to_string),
-        supported: self_updating(),
-    }
+    UpdatesInfo { current: CURRENT, supported: self_updating() }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,50 +69,20 @@ enum Progress {
 }
 
 async fn check(app: &AppHandle) -> Result<Option<Available>, String> {
-    let server = server().ok_or_else(|| "notConfigured".to_string())?;
     if !self_updating() {
         return Err("unsupported".into());
     }
-    let endpoint = server.endpoint.parse().map_err(|_| "notConfigured".to_string())?;
-    let updater =
-        app.updater_builder().pubkey(server.pubkey).endpoints(vec![endpoint]).and_then(|b| b.timeout(Duration::from_secs(30)).build()).map_err(|_| "notConfigured".to_string())?;
-    let found = updater.check().await.map_err(|e| check_error(&e).to_string())?;
     let lang = crate::i18n::resolve(&app.state::<AppState>().settings.lock().language);
-    let available = found.as_ref().map(|u| Available {
-        version: u.version.clone(),
-        notes: u.body.as_deref().and_then(|b| localized_notes(b, lang)),
-        date: u.raw_json.get("pub_date").and_then(|d| d.as_str()).map(str::to_string),
-    });
+    let found = tauri::async_runtime::spawn_blocking(move || release::newer(release::latest(REPO, USER_AGENT)?, REPO, CURRENT, lang)).await.map_err(|_| "server".to_string())??;
+    let available = found.as_ref().map(|u| Available { version: u.version.to_string(), notes: u.notes.clone(), date: u.date.clone() });
     *FOUND.lock() = found;
     Ok(available)
 }
 
-/// Release notes are published as JSON with every language
-/// (`{"es": ["…"], "en": ["…"]}`): this picks the app's, else English, else
-/// Spanish, as one line per item. Plain text is shown as it is.
-fn localized_notes(body: &str, lang: &str) -> Option<String> {
-    let body = body.trim();
-    if body.is_empty() {
-        return None;
-    }
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(body) else {
-        return Some(body.to_string());
-    };
-    let pick = [lang, "en", "es"].iter().find_map(|l| map.get(*l)).and_then(|v| v.as_array()).cloned()?;
-    let lines: Vec<String> = pick.iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-/// No connection, or an answer that isn't a release for this PC.
-fn check_error(e: &tauri_plugin_updater::Error) -> &'static str {
-    use tauri_plugin_updater::Error as E;
-    match e {
-        E::Reqwest(r) if r.is_connect() || r.is_timeout() => "network",
-        E::Reqwest(r) if r.status().is_some() || r.is_decode() => "server",
-        E::Reqwest(_) | E::Network(_) | E::Io(_) => "network",
-        E::TargetNotFound(_) | E::TargetsNotFound(_) => "noBuild",
-        _ => "server",
-    }
+/// The installer closes the app at once: a running extraction or edit would be
+/// cut off and leave half-written files behind.
+fn working(app: &AppHandle) -> bool {
+    app.state::<AppState>().jobs.any_running()
 }
 
 /// Settings › Updates › "Buscar actualizaciones".
@@ -146,57 +95,50 @@ pub async fn update_check(app: AppHandle) -> Result<Option<Available>, String> {
     check(&app).await
 }
 
-/// Downloads the version found, checks its signature, installs it and
-/// restarts. Progress goes out as `app://update-progress`.
+/// Downloads the version found, checks it and starts its installer. Progress
+/// goes out as `app://update-progress`. Only comes back when it could not.
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
     let _busy = BUSY.try_lock().map_err(|_| "busy".to_string())?;
-    // The installer closes the app at once: a running extraction or edit
-    // would be cut off and leave half-written files behind.
-    if app.state::<crate::AppState>().jobs.any_running() {
+    if working(&app) {
         return Err("jobsRunning".into());
     }
-    let mut update = FOUND.lock().clone().ok_or_else(|| "noUpdate".to_string())?;
+    let update = FOUND.lock().clone().ok_or_else(|| "noUpdate".to_string())?;
     INSTALLING.store(true, Ordering::Relaxed);
     let _done = Installing;
-    update.timeout = Some(Duration::from_secs(20 * 60));
-    let emit = {
-        let app = app.clone();
-        move |p: Progress| {
-            let _ = app.emit("app://update-progress", p);
-        }
-    };
-    let mut done = 0u64;
-    let mut told_at = std::time::Instant::now() - Duration::from_secs(1);
-    update
-        .download_and_install(
-            |chunk, total| {
-                done += chunk as u64;
-                if total.is_some_and(|t| done >= t) || told_at.elapsed() >= Duration::from_millis(120) {
-                    told_at = std::time::Instant::now();
-                    emit(Progress::Downloading { done, total });
-                }
-            },
-            || emit(Progress::Installing),
-        )
-        .await
-        .map_err(|e| {
-            use tauri_plugin_updater::Error as E;
-            match e {
-                E::Minisign(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } => "signature",
-                E::Reqwest(_) | E::Network(_) => "network",
-                _ => "install",
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut told: Option<std::time::Instant> = None;
+        let path = release::download(&update, &folder(), USER_AGENT, |done, total| {
+            if done >= total || told.is_none_or(|t| t.elapsed() >= Duration::from_millis(120)) {
+                told = Some(std::time::Instant::now());
+                let _ = handle.emit("app://update-progress", Progress::Downloading { done, total: Some(total) });
             }
-            .to_string()
         })?;
-    app.restart();
+        // The download takes a while: something may have started meanwhile.
+        if working(&handle) {
+            return Err("jobsRunning");
+        }
+        let _ = handle.emit("app://update-progress", Progress::Installing);
+        if !release::still_good(&update, &path) {
+            return Err("corrupt");
+        }
+        // Only a progress bar, over the installed copy, and it opens the app again.
+        std::process::Command::new(&path).args(["/P", "/UPDATE", "/R"]).current_dir(std::env::temp_dir()).spawn().map_err(|_| "install")?;
+        handle.exit(0);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "install".to_string())?
+    .map_err(str::to_string)
 }
 
 /// A quiet look a little after start and every 6 hours (wall clock, so a PC
 /// that slept looks when it wakes). A new version is announced once.
 pub fn start(app: &AppHandle) {
-    sweep_old_downloads(app);
-    if server().is_none() || !self_updating() {
+    // The installer of the last update, already used.
+    std::thread::spawn(|| std::fs::remove_dir_all(folder()));
+    if !self_updating() {
         return;
     }
     let app = app.clone();
@@ -240,21 +182,7 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// The updater leaves each downloaded installer in a temp folder of its own.
-fn sweep_old_downloads(app: &AppHandle) {
-    let prefix = format!("{}-", app.package_info().name);
-    let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else { return };
-    for entry in dir.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with(&prefix) && name.contains("-updater-") && entry.path().is_dir() {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
 // ── What's new ──────────────────────────────────────────────────────────
-
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Serialize, Deserialize)]
 struct Seen {
@@ -306,31 +234,5 @@ pub fn whats_new(state: tauri::State<'_, AppState>) -> Option<WhatsNew> {
 pub fn whats_new_seen(state: tauri::State<'_, AppState>) {
     if state.whats_new.lock().take().is_some() {
         mark_seen();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn notes_follow_the_language() {
-        let body = r#"{"es":["Uno","Dos"],"de":["Eins"]}"#;
-        assert_eq!(localized_notes(body, "de").as_deref(), Some("Eins"));
-        assert_eq!(localized_notes(body, "fr").as_deref(), Some("Uno\nDos"));
-        assert_eq!(localized_notes("Texto", "de").as_deref(), Some("Texto"));
-        assert_eq!(localized_notes("  ", "de"), None);
-    }
-
-    #[test]
-    fn hosts() {
-        assert_eq!(url_host("https://raw.githubusercontent.com/jgr-ry/x/main/latest.json"), Some("raw.githubusercontent.com"));
-        assert_eq!(url_host("http://example.com/latest.json"), None);
-    }
-
-    #[test]
-    fn shipped_server_file_reads() {
-        let s: Server = serde_json::from_str(include_str!("../updater.json").trim_start_matches('\u{feff}')).unwrap();
-        assert!(s.pubkey.is_empty() || s.endpoint.starts_with("https://"));
     }
 }
