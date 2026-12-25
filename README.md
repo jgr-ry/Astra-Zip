@@ -8,7 +8,7 @@
 
 *Comprimir y descomprimir, sin esperar.*
 
-Astra Zip es un compresor de archivos para Windows (y Linux/macOS) hecho para sustituir a WinRAR. Abre todo lo que abre WinRAR (RAR, ZIP, 7Z, ISO, CAB, ARJ, LZH, TAR, GZ, BZ2, XZ, Z, UUE…) y crea ZIP, 7Z, TAR y autoextraíbles `.exe` usando **todos los núcleos del procesador**. Cifra con AES-256, repara ZIP dañados, analiza con Microsoft Defender y busca dentro de tus archivos, todo con una interfaz limpia, al estilo de las apps de Apple. Es la hermana de [Astra](https://github.com/jgr-ry/ASTRA-UPDATES). La ha hecho **JoseGR**, con código propio en Rust.
+Astra Zip es un compresor de archivos para Windows (y Linux/macOS) hecho para sustituir a WinRAR. Abre todo lo que abre WinRAR (RAR, ZIP, 7Z, ISO, CAB, ARJ, LZH, TAR, GZ, BZ2, XZ, Z, UUE…) y crea ZIP, 7Z, TAR y autoextraíbles `.exe` usando **todos los núcleos del procesador**. Cifra con AES-256, repara ZIP dañados, analiza con Microsoft Defender y busca dentro de tus archivos, todo con una interfaz limpia, al estilo de las apps de Apple. Es la hermana de [Astra](https://github.com/jgr-ry/Astra). La ha hecho **JoseGR**, con código propio en Rust.
 
 ![Astra Zip](docs/screenshots/browser-light.png)
 

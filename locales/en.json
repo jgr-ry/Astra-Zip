@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} is ready to install."
   },
   "whatsNew": {
+    "v0_3_2": [
+      "If a damaged archive is missing something when you extract or convert it, you are now told, and the original is never deleted in that case.",
+      "“Delete originals” keeps the files that changed while they were being compressed.",
+      "Splitting a file no longer replaces another file's pieces, and sets of more than 999 pieces can be opened again.",
+      "Deleting after extracting removes every part of a split RAR."
+    ],
     "v0_3_1": [
       "Fixed “Save space” with 7z archives on Windows: “Stop here” and files you chose not to extract failed with “Access denied” and left the 7z half done. You now get a normal 7z with what is left.",
       "Astra Zip updates again: it looks for new versions on its GitHub page and checks every download before installing it."

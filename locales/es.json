@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} está lista para instalar."
   },
   "whatsNew": {
+    "v0_3_2": [
+      "Si a un archivo dañado le faltan cosas al extraerlo o convertirlo, ahora te lo dice, y nunca borra el original en ese caso.",
+      "«Borrar los originales» conserva los archivos que hayan cambiado mientras se comprimían.",
+      "Dividir un archivo ya no reemplaza trozos de otro, y se pueden volver a abrir los de más de 999 trozos.",
+      "Borrar después de extraer quita todas las partes de un RAR dividido."
+    ],
     "v0_3_1": [
       "Arreglado un fallo de «Ahorrar espacio» con archivos 7z en Windows: «Parar aquí» y los archivos que elegías no extraer daban «Acceso denegado» y el 7z quedaba a medias. Ahora queda un 7z normal con lo que falta.",
       "Astra Zip vuelve a actualizarse: busca las versiones nuevas en su página de GitHub y comprueba cada descarga antes de instalarla."

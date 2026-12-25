@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} està a punt per instal·lar."
   },
   "whatsNew": {
+    "v0_3_2": [
+      "Si a un arxiu danyat li falten coses en extreure'l o convertir-lo, ara t'ho diu, i mai no esborra l'original en aquest cas.",
+      "Esborrar els originals conserva els fitxers que hagin canviat mentre es comprimien.",
+      "Dividir un fitxer ja no reemplaça trossos d'un altre, i es poden tornar a obrir els de més de 999 trossos.",
+      "Esborrar després d'extreure treu totes les parts d'un RAR dividit."
+    ],
     "v0_3_1": [
       "Arreglada una fallada d’«Estalviar espai» amb fitxers 7z a Windows: aturar-se a mitges i els fitxers que triaves no extreure donaven «Accés denegat» i el 7z quedava a mitges. Ara queda un 7z normal amb el que falta.",
       "Astra Zip torna a actualitzar-se: busca les versions noves a la seva pàgina de GitHub i comprova cada baixada abans d’instal·lar-la."

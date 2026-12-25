@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} est prête à être installée."
   },
   "whatsNew": {
+    "v0_3_2": [
+      "Si une archive endommagée est incomplète à l’extraction ou à la conversion, vous en êtes maintenant averti, et l’original n’est alors jamais supprimé.",
+      "La suppression des originaux conserve les fichiers modifiés pendant la compression.",
+      "Diviser un fichier ne remplace plus les morceaux d’un autre, et les ensembles de plus de 999 morceaux se rouvrent.",
+      "Supprimer après l’extraction retire toutes les parties d’un RAR divisé."
+    ],
     "v0_3_1": [
       "Correction de l’économie d’espace avec les archives 7z sous Windows : s’arrêter en cours de route ou ne pas extraire certains fichiers échouait avec « Accès refusé » et laissait un 7z incomplet. Il reste maintenant un 7z normal avec le reste.",
       "Astra Zip se met de nouveau à jour : il cherche les nouvelles versions sur sa page GitHub et vérifie chaque téléchargement avant de l’installer."

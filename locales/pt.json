@@ -22,6 +22,12 @@
     "noticeText": "O Astra Zip {version} está pronto para instalar."
   },
   "whatsNew": {
+    "v0_3_2": [
+      "Se faltar alguma coisa num arquivo danificado ao extrair ou converter, agora é avisado, e o original nunca é apagado nesse caso.",
+      "Apagar os originais mantém os ficheiros que mudaram durante a compressão.",
+      "Dividir um ficheiro já não substitui partes de outro, e os conjuntos com mais de 999 partes voltam a abrir.",
+      "Apagar depois de extrair remove todas as partes de um RAR dividido."
+    ],
     "v0_3_1": [
       "Corrigida a poupança de espaço com ficheiros 7z no Windows: parar a meio ou não extrair alguns ficheiros falhava com «Acesso negado» e deixava o 7z incompleto. Agora fica um 7z normal com o que falta.",
       "O Astra Zip volta a atualizar-se: procura as versões novas na sua página do GitHub e verifica cada transferência antes de a instalar."

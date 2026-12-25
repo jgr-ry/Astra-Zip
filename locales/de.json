@@ -22,6 +22,12 @@
     "noticeText": "Astra Zip {version} kann installiert werden."
   },
   "whatsNew": {
+    "v0_3_2": [
+      "Fehlt beim Entpacken oder Umwandeln eines beschädigten Archivs etwas, wird das jetzt angezeigt, und das Original wird dann nie gelöscht.",
+      "Beim Löschen der Originale bleiben Dateien erhalten, die sich während des Packens geändert haben.",
+      "Beim Teilen einer Datei werden keine Teile einer anderen mehr ersetzt, und Sätze mit mehr als 999 Teilen lassen sich wieder öffnen.",
+      "Löschen nach dem Entpacken entfernt alle Teile eines geteilten RAR-Archivs."
+    ],
     "v0_3_1": [
       "Fehler beim Platzsparen mit 7z-Archiven unter Windows behoben: Vorzeitiges Anhalten und nicht entpackte Dateien scheiterten mit „Zugriff verweigert“ und ließen ein halbes 7z zurück. Jetzt bleibt ein normales 7z mit dem Rest.",
       "Astra Zip aktualisiert sich wieder: Es sucht neue Versionen auf seiner GitHub-Seite und prüft jeden Download vor der Installation."
